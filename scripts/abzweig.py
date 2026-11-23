@@ -295,7 +295,10 @@ def _selftest():
     assert add_roadmap_line("# R\n## Abzweige\n- [ ] a\n\n## Later\n- b\n", "x") == "# R\n## Abzweige\n- [ ] a\n- [ ] x\n\n## Later\n- b\n"
     assert add_roadmap_line("# R\n## Abzweige\n- [ ] a\n", "x") == "# R\n## Abzweige\n- [ ] a\n- [ ] x\n"
     assert project_name("/a/Instagram_Tech_Bot") == "instagram-tech-bot"
+    saved = os.environ.pop("ABZWEIG_EXPERIMENT", None)  # test the split itself, whatever the user set
     arms = [arm_for(f"s{n}") for n in range(200)]
+    if saved is not None:
+        os.environ["ABZWEIG_EXPERIMENT"] = saved
     assert 70 < arms.count("on") < 130 and arm_for("s1") == arm_for("s1") and arm_for("") == "on"
 
 
