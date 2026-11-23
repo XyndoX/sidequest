@@ -6,6 +6,7 @@
   abzweig explore <id> [--lane hermes|gemini]     a free/cheap ext-worker checks if it is worth it
   abzweig triage <id> --keep "roadmap line"       -> project ROADMAP.md (## Abzweige) + Obsidian
   abzweig triage <id> --drop
+  abzweig harvest [report...]                      park side-findings from worker reports (.inception/*.report.md)
   abzweig stats                                    funnel per experiment arm: parked, explored, kept, done
   abzweig rule                                     print the always-on rule (for other agent CLIs)
   abzweig hook-start | hook-stop                   Claude Code hooks (stdin: hook JSON)
@@ -37,7 +38,7 @@ EXPERIMENTS = os.path.join(SCULPT, "experiments.tsv")  # date, session, experime
 
 
 def session_id():
-    return os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CLAUDE_SESSION_ID", "")
+    return os.environ.get("ABZWEIG_SESSION") or os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CLAUDE_SESSION_ID", "")
 
 
 def log_event(root, ident, event, kind, detail=""):
@@ -206,11 +207,76 @@ def cmd_triage(args, root):
     print(msg + ". Now put it on the todo board (mcp__agent-todos__human_todo, title 'Abzweig: ...', priority 3).")
 
 
-RULE = """ABZWEIG (tangent) rule, always on. When you notice something worth doing that is NOT part of the current task (a bug, an idea, an open question, cleanup), do not follow it and do not drop it. Park it with
+HARVEST_HEAD = re.compile(r"(?i)suspicious|not done|left|risk|open|nebenfund|side.?finding|found|unverified|follow.?up|concern")
+WHERE = re.compile(r"[\w./\[\]()-]+\.(?:tsx?|jsx?|py|md|json|sql|swift|kt|sh|toml|ya?ml)(?::\d+(?:-\d+)?)?")
+
+
+def harvest_items(text):
+    """(kind, where, text) for each point under a report heading that reads like a side-finding."""
+    out, take, para = [], False, []
+    for line in text.splitlines() + ["# end"]:
+        if re.match(r"^#{1,4} ", line):
+            if take and para:
+                out.append(" ".join(para))
+            para, take = [], bool(HARVEST_HEAD.search(line))
+            continue
+        if not take:
+            continue
+        m = re.match(r"^\s*(?:[-*+]|\d+[.)])\s+(.*)", line)
+        if m:
+            if para:
+                out.append(" ".join(para))
+            para = [m.group(1).strip()]
+        elif line.strip():
+            para.append(line.strip())
+        elif para:
+            out.append(" ".join(para))
+            para = []
+    res = []
+    for t in out:
+        t = re.sub(r"\s+", " ", t.replace("**", "")).strip()
+        if len(t) < 15 or re.search(r"(?i)abzweig #?\d+|nebenfunde: keine|^none\b|^nothing\b", t):
+            continue  # already parked, or an explicit "nothing"
+        w = WHERE.search(t)
+        kind = "bug" if re.search(r"(?i)\bbug|broken|wrong|crash|\bfails?\b|regress", t) else "question"
+        res.append((kind, w.group(0) if w else "", t[:300]))
+    return res
+
+
+def cmd_harvest(args, root, quiet=False):
+    """Park the side-findings of worker reports (.inception/*.report.md) that were not harvested yet."""
+    import glob
+    paths = args or sorted(glob.glob(os.path.join(root, ".inception", "*.report.md")))
+    paths = [p for p in paths if not re.match(r"abzweig-\d+\.report\.md$", os.path.basename(p))]
+    seen_p = os.path.join(os.path.dirname(inbox_path(root)), "harvested.json")
+    seen = json.load(open(seen_p)) if os.path.exists(seen_p) else {}
+    items, n = load(root), 0
+    texts = {i["text"] for i in items}
+    for p in paths:
+        mt = str(os.path.getmtime(p))
+        if seen.get(p) == mt:
+            continue
+        seen[p] = mt
+        for kind, where, text in harvest_items(open(p, errors="replace").read()):
+            if text in texts:
+                continue
+            ident = max([i["id"] for i in items] or [0]) + 1
+            items.append({"id": ident, "ts": datetime.datetime.now().isoformat(timespec="minutes"), "kind": kind, "where": where,
+                          "text": text, "status": "open", "session": "harvest:" + os.path.basename(p), "report": ""})
+            texts.add(text)
+            log_event(root, ident, "harvest", kind, os.path.basename(p))
+            n += 1
+    save(root, items)
+    json.dump(seen, open(seen_p, "w"))
+    if not quiet:
+        print(f"abzweig: harvested {n} side-findings from {len(paths)} report(s)" + (" (abzweig list)" if n else ""))
+    return n
+
+
+RULE = """ABZWEIG rule (side-findings). Something worth doing that is NOT the current task (a bug, odd code, an open question, cleanup): do not fix it and do not drop it. Park it and continue:
   abzweig add --kind bug|idea|question|cleanup --where FILE:LINE "one sentence"
-and continue the task. Threshold: only what you would tell a colleague; at most about 5 per session. For a question or idea whose value is unclear, also run "abzweig explore ID" (a free Hermes worker checks it in a herdr pane; add --lane gemini for screens or visual things) and read its report later.
-If a side-thought shows a clearly BETTER approach for the CURRENT task: stop and write "Planwechsel: OLD -> NEW, why, cost". Switch yourself when it stays within the same scope and is reversible; otherwise ask the user. Log it with --kind plan.
-Before ending substantive work, or when the user wraps up, triage open entries (abzweig list). Keep: abzweig triage ID --keep "roadmap line in the roadmap's language" (writes ROADMAP.md section Abzweige and the Obsidian note), then put it on the todo board. Noise: abzweig triage ID --drop. Inside an inception or ext-worker brief, also list your abzweig ids in your report."""
+If what you find contradicts the plan or brief (a wrong file list, a wrong assumption, a clearly better approach), write "Planwechsel: OLD -> NEW, why" BEFORE you deviate and park it with --kind plan; switch yourself only when it stays in scope and is reversible, otherwise ask.
+Before you finish: park every side-finding you have not parked yet, or state "Nebenfunde: keine". In a worker report, list your abzweig ids. Unclear value: abzweig explore ID (a free worker checks it). Triage when the user wraps up: abzweig list, then abzweig triage ID --keep "roadmap line" (ROADMAP.md + Obsidian; then the todo board) or --drop."""
 
 
 def cmd_stats(args, root):
@@ -250,11 +316,18 @@ def cmd_stats(args, root):
           "Token, interrupt and correction differences between arms: usage.py --experiment abzweig (sculpt).")
 
 
+def _version(path):
+    m = re.search(r"/(\d+)\.(\d+)\.(\d+)/", path)
+    return tuple(map(int, m.groups())) if m else ()
+
+
 def hook_start():
     try:
         link = os.path.expanduser("~/.local/bin/abzweig")
         os.makedirs(os.path.dirname(link), exist_ok=True)
-        if os.path.realpath(link) != PLUGIN_SCRIPT:
+        cur = os.path.realpath(link)
+        # several plugin versions can run at once (old sessions): only ever move the link forward
+        if cur != PLUGIN_SCRIPT and (not os.path.exists(cur) or _version(PLUGIN_SCRIPT) > _version(cur)):
             if os.path.islink(link) or os.path.exists(link):
                 os.unlink(link)
             os.symlink(PLUGIN_SCRIPT, link)
@@ -276,21 +349,41 @@ def hook_start():
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ctx}}))
 
 
+def session_edited(transcript):
+    """Did this session change files? (edit tools, REPL edit/write calls or a commit in its transcript)"""
+    try:
+        txt = open(transcript, errors="replace").read()
+    except (OSError, TypeError):
+        return False
+    return bool(re.search(r'"name":\s*"(?:Edit|Write|MultiEdit|NotebookEdit)"|await (?:edit|write)\(|git commit', txt))
+
+
 def hook_stop():
     data = json.loads(sys.stdin.read() or "{}")
     if data.get("stop_hook_active"):
         return
-    root = repo_root(data.get("cwd"))
-    if not os.path.isdir(os.path.join(root, ".abzweig")):
-        return
     sid = data.get("session_id", "")
-    if arm_for(sid) == "off":
+    if arm_for(sid) == "off" or not sh("git", "rev-parse", "--git-dir", cwd=data.get("cwd")):
         return
-    mine = [i for i in load(root) if i["status"] in ("open", "exploring") and (not sid or i.get("session") in ("", sid))]
-    flag = os.path.join(root, ".abzweig", f".reminded-{sid or 'x'}")
-    if len(mine) >= 3 and not os.path.exists(flag):
-        open(flag, "w").close()
-        print(json.dumps({"decision": "block", "reason": f"{len(mine)} Abzweige are parked. If the task is finished, triage them now (abzweig list, then triage --keep/--drop and the todo board). If not, ignore this and continue."}))
+    root = repo_root(data.get("cwd"))
+    import glob
+    if glob.glob(os.path.join(root, ".inception", "*.report.md")):
+        cmd_harvest([], root, quiet=True)
+    flag = os.path.join(SCULPT, "abzweig-asked", sid or "x")
+    if os.path.exists(flag):
+        return
+    items = load(root) if os.path.isdir(os.path.join(root, ".abzweig")) else []
+    mine_open = [i for i in items if i["status"] in ("open", "exploring") and (i.get("session") in ("", sid) or i.get("session", "").startswith("harvest:"))]
+    if len(mine_open) >= 3:
+        reason = f"{len(mine_open)} Abzweige are parked. If the task is finished, triage them now (abzweig list, then triage --keep/--drop and the todo board). If not, ignore this and continue."
+    elif session_edited(data.get("transcript_path")) and not any(i.get("session") == sid for i in items):
+        reason = ("Before you stop (asked once per session): did this work turn up side-findings outside the task, such as a bug, "
+                  "odd or stale code, a wrong assumption, an open question? Park each with abzweig add, or reply 'Nebenfunde: keine'.")
+    else:
+        return
+    os.makedirs(os.path.dirname(flag), exist_ok=True)
+    open(flag, "w").close()
+    print(json.dumps({"decision": "block", "reason": reason}))
 
 
 def _selftest():
@@ -298,6 +391,9 @@ def _selftest():
     assert add_roadmap_line("# R\n## Abzweige\n- [ ] a\n\n## Later\n- b\n", "x") == "# R\n## Abzweige\n- [ ] a\n- [ ] x\n\n## Later\n- b\n"
     assert add_roadmap_line("# R\n## Abzweige\n- [ ] a\n", "x") == "# R\n## Abzweige\n- [ ] a\n- [ ] x\n"
     assert project_name("/a/Instagram_Tech_Bot") == "instagram-tech-bot"
+    assert _version("/c/abzweig/0.10.0/s.py") > _version("/c/abzweig/0.9.1/s.py") > _version("/x/s.py")
+    rep = "# r\n## Done\n- did x in a.ts\n## Suspicious\n- **Bug**: foo() is wrong at src/a.ts:12, never called\n- abzweig #3 parked\nNebenfunde: keine\n## Verification\n- tsc ok here and more\n"
+    assert harvest_items(rep) == [("bug", "src/a.ts:12", "Bug: foo() is wrong at src/a.ts:12, never called")], harvest_items(rep)
     saved = {k: os.environ.pop(k) for k in ("ABZWEIG_EXPERIMENT", "ABZWEIG_ARM") if k in os.environ}  # test the split itself
     arms = [arm_for(f"s{n}") for n in range(200)]
     assert 70 < arms.count("on") < 130 and arm_for("s1") == arm_for("s1") and arm_for("") == "on"
@@ -314,7 +410,7 @@ if __name__ == "__main__":
         hook_stop()
     elif cmd == "rule":
         print(RULE)
-    elif cmd in ("add", "list", "explore", "triage", "stats"):
-        {"add": cmd_add, "list": cmd_list, "explore": cmd_explore, "triage": cmd_triage, "stats": cmd_stats}[cmd](argv[1:], repo_root())
+    elif cmd in ("add", "list", "explore", "triage", "stats", "harvest"):
+        {"add": cmd_add, "list": cmd_list, "explore": cmd_explore, "triage": cmd_triage, "stats": cmd_stats, "harvest": cmd_harvest}[cmd](argv[1:], repo_root())
     else:
         print(__doc__)

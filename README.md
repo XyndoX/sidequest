@@ -9,7 +9,9 @@ When people think, side-thoughts pop up. We either chase them and lose the task,
 - **Plan change**: when a side-thought shows a better approach for the current task, the agent states `Planwechsel: old -> new, why, cost`. It switches on its own only when the change is in scope and reversible; otherwise it asks.
 - **Triage**: kept items go to the project's `ROADMAP.md` (section `## Abzweige`), an `Abzweige.md` note in Obsidian and the agent-todos board.
 
-A SessionStart hook loads the short rule into every session and links `~/.local/bin/abzweig`. A Stop hook reminds the agent once per session to triage when 3 or more tangents are open. The inbox is `<repo>/.abzweig/inbox.jsonl`, git-excluded and shared by worktrees.
+- **Harvest**: `abzweig harvest` parks the points under "Suspicious", "Not done", "Risks" and similar headings of worker reports (`.inception/*.report.md`), so findings that workers write down anyway are not lost.
+
+Agents rarely notice a side-thought by themselves, so abzweig asks at fixed points instead. A SessionStart hook loads the short rule and links `~/.local/bin/abzweig`. A Stop hook harvests new worker reports and asks once per session: if the session changed files and parked nothing, it asks for side-findings ("Nebenfunde: keine" is a valid answer); if 3 or more are open, it asks for triage. Other agent CLIs get the rule in their prompt (`ext-worker` adds it for agy; `ABZWEIG_ARM=off` leaves it out). `ABZWEIG_SESSION` names the session for entries made outside Claude Code. The inbox is `<repo>/.abzweig/inbox.jsonl`, git-excluded and shared by worktrees.
 
 The Obsidian note goes to `ABZWEIG_VAULT`, or to your iCloud Obsidian vault if there is exactly one. `explore` needs `ext-worker` and herdr.
 

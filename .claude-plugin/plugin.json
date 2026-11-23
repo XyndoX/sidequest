@@ -1,6 +1,6 @@
 {
   "name": "abzweig",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Park side-thoughts instead of following or forgetting them: agents log tangents to an inbox, a cheap worker checks the unclear ones, a better approach for the current task triggers a stated plan change, and kept tangents land in the roadmap, the todo board and Obsidian.",
   "author": {
     "name": "XyndoX"

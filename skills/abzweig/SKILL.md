@@ -27,13 +27,19 @@ abzweig explore ID --lane gemini  # screens, visuals, huge files
 It answers do / skip / ask with evidence and effort. Don't wait for it; read the report at triage. Hermes miscounts sometimes: check a verdict's evidence before acting on it.
 
 ## 3. Plan change
-If a side-thought shows a clearly better approach for the CURRENT task, stop and say it in one block:
+If what you find contradicts the plan or brief (a wrong file list, a wrong assumption) or shows a clearly better approach for the CURRENT task, say it in one block BEFORE you deviate:
 
 > Planwechsel: OLD -> NEW. Why: ... Cost: ...
 
 Switch yourself when it stays in the same scope and is reversible (and log it with --kind plan). Otherwise ask the user before switching. Don't switch silently, and don't switch for "slightly nicer".
 
-## 4. Triage (end of substantive work, or when the user wraps up)
+## 4. Before you finish
+Park every side-finding you have not parked yet, or say "Nebenfunde: keine". In Claude Code a Stop hook asks this once per session that changed files and parked nothing; elsewhere you ask yourself.
+
+## 5. Harvest worker reports
+`abzweig harvest` parks the points under "Suspicious", "Not done", "Risks", "Open" and similar headings of `.inception/*.report.md` that were not harvested yet (the Stop hook runs it too). Triage drops the noise.
+
+## 6. Triage (end of substantive work, or when the user wraps up)
 `abzweig list`, then for each entry:
 - **Keep**: `abzweig triage ID --keep "roadmap line"` writes it under `## Abzweige` in the project's ROADMAP.md (NEXT-TASKS.md if there is no roadmap) and appends it to the project's `Abzweige.md` note in the Obsidian vault. Then put it on the todo board: `mcp__agent-todos__human_todo` with title `Abzweig: ...` and priority 3 (2 for real bugs). Write the roadmap line in the roadmap's language.
 - **Noise**: `abzweig triage ID --drop`.
