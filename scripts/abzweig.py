@@ -6,11 +6,17 @@
   abzweig explore <id> [--lane hermes|gemini]     a free/cheap ext-worker checks if it is worth it
   abzweig triage <id> --keep "roadmap line"       -> project ROADMAP.md (## Abzweige) + Obsidian
   abzweig triage <id> --drop
+  abzweig stats                                    funnel per experiment arm: parked, explored, kept, done
+  abzweig rule                                     print the always-on rule (for other agent CLIs)
   abzweig hook-start | hook-stop                   Claude Code hooks (stdin: hook JSON)
+
+Experiment: by default every Claude Code session is put in arm "on" (rule loaded) or "off" (no rule) by a hash
+of its session id and logged to ~/.claude/sculpt/experiments.tsv; compare with
+"usage.py --experiment abzweig" (sculpt). ABZWEIG_EXPERIMENT=off loads the rule in every session.
 
 The inbox lives in the main repo (shared by worktrees): <repo>/.abzweig/inbox.jsonl, git-excluded.
 """
-import json, os, re, subprocess, sys, datetime, shutil
+import collections, json, os, re, subprocess, sys, datetime, shutil, hashlib
 
 def _vault():
     """ABZWEIG_VAULT, else the only Obsidian vault in iCloud (none if there are several)."""
@@ -25,6 +31,26 @@ VAULT = _vault()
 OBS_DIR = "000 – Archive/020 – Projects"
 KINDS = ("bug", "idea", "question", "cleanup", "plan")
 PLUGIN_SCRIPT = os.path.abspath(__file__)
+SCULPT = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "sculpt")
+EVENTS = os.path.join(SCULPT, "abzweig-events.tsv")  # ts, session, repo, id, event, kind, detail
+EXPERIMENTS = os.path.join(SCULPT, "experiments.tsv")  # date, session, experiment, arm, cwd
+
+
+def session_id():
+    return os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CLAUDE_SESSION_ID", "")
+
+
+def log_event(root, ident, event, kind, detail=""):
+    os.makedirs(SCULPT, exist_ok=True)
+    with open(EVENTS, "a") as f:
+        f.write("\t".join([datetime.datetime.now().isoformat(timespec="minutes"), session_id(), root, str(ident), event, kind, detail.replace("\t", " ")]) + "\n")
+
+
+def arm_for(sid):
+    """'on' or 'off', stable per session; always 'on' when the experiment is switched off."""
+    if os.environ.get("ABZWEIG_EXPERIMENT", "on") == "off" or not sid:
+        return "on"
+    return "on" if int(hashlib.sha1(sid.encode()).hexdigest(), 16) % 2 == 0 else "off"
 
 
 def sh(*a, cwd=None):
@@ -101,8 +127,9 @@ def cmd_add(args, root):
     items = load(root)
     n = max([i["id"] for i in items] or [0]) + 1
     items.append({"id": n, "ts": datetime.datetime.now().isoformat(timespec="minutes"), "kind": kind, "where": where,
-                  "text": " ".join(text), "status": "open", "session": os.environ.get("CLAUDE_SESSION_ID", ""), "report": ""})
+                  "text": " ".join(text), "status": "open", "session": session_id(), "report": ""})
     save(root, items)
+    log_event(root, n, "add", kind, " ".join(text))
     hint = f" Value unclear? abzweig explore {n}" if kind in ("question", "idea") else ""
     print(f"abzweig #{n} parked ({kind}). Back to the task.{hint}")
 
@@ -138,6 +165,7 @@ def cmd_explore(args, root):
         sys.exit("abzweig: ext-worker failed: " + (r.stderr or r.stdout)[-300:])
     i["status"], i["report"] = "exploring", os.path.join(root, ".inception", name + ".report.md")
     save(root, items)
+    log_event(root, i["id"], "explore", i["kind"], lane)
     print(f"abzweig #{i['id']}: {lane} is checking it in a herdr pane ({name}); report -> {i['report']}")
 
 
@@ -147,6 +175,7 @@ def cmd_triage(args, root):
     if "--drop" in args:
         i["status"] = "dropped"
         save(root, items)
+        log_event(root, i["id"], "drop", i["kind"])
         print(f"abzweig #{i['id']} dropped")
         return
     line = args[args.index("--keep") + 1]
@@ -171,6 +200,7 @@ def cmd_triage(args, root):
         msg += " + Obsidian " + note
     i["status"] = "done"
     save(root, items)
+    log_event(root, i["id"], "keep", i["kind"], rm + "\x1f" + line)
     print(msg + ". Now put it on the todo board (mcp__agent-todos__human_todo, title 'Abzweig: ...', priority 3).")
 
 
@@ -179,6 +209,43 @@ RULE = """ABZWEIG (tangent) rule, always on. When you notice something worth doi
 and continue the task. Threshold: only what you would tell a colleague; at most about 5 per session. For a question or idea whose value is unclear, also run "abzweig explore ID" (a free Hermes worker checks it in a herdr pane; add --lane gemini for screens or visual things) and read its report later.
 If a side-thought shows a clearly BETTER approach for the CURRENT task: stop and write "Planwechsel: OLD -> NEW, why, cost". Switch yourself when it stays within the same scope and is reversible; otherwise ask the user. Log it with --kind plan.
 Before ending substantive work, or when the user wraps up, triage open entries (abzweig list). Keep: abzweig triage ID --keep "roadmap line in the roadmap's language" (writes ROADMAP.md section Abzweige and the Obsidian note), then put it on the todo board. Noise: abzweig triage ID --drop. Inside an inception or ext-worker brief, also list your abzweig ids in your report."""
+
+
+def cmd_stats(args, root):
+    arm_of = {}
+    if os.path.exists(EXPERIMENTS):
+        for l in open(EXPERIMENTS):
+            f = l.rstrip("\n").split("\t")
+            if len(f) >= 4 and f[2] == "abzweig":
+                arm_of[f[1]] = f[3]
+    if not os.path.exists(EVENTS):
+        print("abzweig: no events yet")
+        return
+    c = {}
+    for l in open(EVENTS):
+        f = l.rstrip("\n").split("\t")
+        if len(f) < 6:
+            continue
+        a = arm_of.get(f[1], "no-experiment")
+        s = c.setdefault(a, {"add": 0, "plan": 0, "explore": 0, "keep": 0, "drop": 0, "done": 0})
+        if f[4] == "add":
+            s["add"] += 1
+            s["plan"] += f[5] == "plan"
+        elif f[4] in s:
+            s[f[4]] += 1
+        if f[4] == "keep" and len(f) > 6 and "\x1f" in f[6]:
+            path, line = f[6].split("\x1f", 1)
+            if os.path.exists(path) and ("- [x] " + line) in open(path).read():
+                s["done"] += 1
+    sessions = collections.Counter(arm_of.values())
+    print("| Arm | Sessions | Parked | Plan changes | Explored | Kept | Dropped | Kept and done | Keep rate |")
+    print("|---|---|---|---|---|---|---|---|---|")
+    for a, s in sorted(c.items()):
+        tri = s["keep"] + s["drop"]
+        rate = f"{100 * s['keep'] / tri:.0f}%" if tri else "-"
+        print(f"| {a} | {sessions.get(a, '-')} | {s['add']} | {s['plan']} | {s['explore']} | {s['keep']} | {s['drop']} | {s['done']} | {rate} |")
+    print("\nKeep rate = kept / triaged (are the tangents worth anything?). Kept and done = the roadmap line was later ticked [x]. "
+          "Token, interrupt and correction differences between arms: usage.py --experiment abzweig (sculpt).")
 
 
 def hook_start():
@@ -192,6 +259,14 @@ def hook_start():
     except OSError:
         pass
     data = json.loads(sys.stdin.read() or "{}")
+    sid = data.get("session_id") or session_id()
+    arm = arm_for(sid)
+    if sid and os.environ.get("ABZWEIG_EXPERIMENT", "on") != "off" and data.get("source", "startup") in ("startup", "clear"):
+        os.makedirs(SCULPT, exist_ok=True)
+        with open(EXPERIMENTS, "a") as f:
+            f.write(f"{datetime.date.today().isoformat()}\t{sid}\tabzweig\t{arm}\t{data.get('cwd', '')}\n")
+    if arm == "off":
+        return
     root = repo_root(data.get("cwd"))
     pending = [i for i in load(root) if i["status"] in ("open", "exploring")] if os.path.isdir(os.path.join(root, ".abzweig")) else []
     ctx = RULE + (f"\n{len(pending)} parked Abzweige from earlier sessions wait in this repo (abzweig list); offer the user to triage them." if pending else "")
@@ -206,6 +281,8 @@ def hook_stop():
     if not os.path.isdir(os.path.join(root, ".abzweig")):
         return
     sid = data.get("session_id", "")
+    if arm_for(sid) == "off":
+        return
     mine = [i for i in load(root) if i["status"] in ("open", "exploring") and (not sid or i.get("session") in ("", sid))]
     flag = os.path.join(root, ".abzweig", f".reminded-{sid or 'x'}")
     if len(mine) >= 3 and not os.path.exists(flag):
@@ -218,6 +295,8 @@ def _selftest():
     assert add_roadmap_line("# R\n## Abzweige\n- [ ] a\n\n## Later\n- b\n", "x") == "# R\n## Abzweige\n- [ ] a\n- [ ] x\n\n## Later\n- b\n"
     assert add_roadmap_line("# R\n## Abzweige\n- [ ] a\n", "x") == "# R\n## Abzweige\n- [ ] a\n- [ ] x\n"
     assert project_name("/a/Instagram_Tech_Bot") == "instagram-tech-bot"
+    arms = [arm_for(f"s{n}") for n in range(200)]
+    assert 70 < arms.count("on") < 130 and arm_for("s1") == arm_for("s1") and arm_for("") == "on"
 
 
 if __name__ == "__main__":
@@ -228,7 +307,9 @@ if __name__ == "__main__":
         hook_start()
     elif cmd == "hook-stop":
         hook_stop()
-    elif cmd in ("add", "list", "explore", "triage"):
-        {"add": cmd_add, "list": cmd_list, "explore": cmd_explore, "triage": cmd_triage}[cmd](argv[1:], repo_root())
+    elif cmd == "rule":
+        print(RULE)
+    elif cmd in ("add", "list", "explore", "triage", "stats"):
+        {"add": cmd_add, "list": cmd_list, "explore": cmd_explore, "triage": cmd_triage, "stats": cmd_stats}[cmd](argv[1:], repo_root())
     else:
         print(__doc__)
