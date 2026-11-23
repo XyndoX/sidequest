@@ -47,7 +47,9 @@ def log_event(root, ident, event, kind, detail=""):
 
 
 def arm_for(sid):
-    """'on' or 'off', stable per session; always 'on' when the experiment is switched off."""
+    """'on' or 'off', stable per session; ABZWEIG_ARM forces one (side-by-side tests); 'on' when the experiment is off."""
+    if os.environ.get("ABZWEIG_ARM") in ("on", "off"):
+        return os.environ["ABZWEIG_ARM"]
     if os.environ.get("ABZWEIG_EXPERIMENT", "on") == "off" or not sid:
         return "on"
     return "on" if int(hashlib.sha1(sid.encode()).hexdigest(), 16) % 2 == 0 else "off"
@@ -264,7 +266,8 @@ def hook_start():
     if sid and os.environ.get("ABZWEIG_EXPERIMENT", "on") != "off" and data.get("source", "startup") in ("startup", "clear"):
         os.makedirs(SCULPT, exist_ok=True)
         with open(EXPERIMENTS, "a") as f:
-            f.write(f"{datetime.date.today().isoformat()}\t{sid}\tabzweig\t{arm}\t{data.get('cwd', '')}\n")
+            exp = "abzweig-sbs" if os.environ.get("ABZWEIG_ARM") else "abzweig"  # forced arms are a separate experiment
+            f.write(f"{datetime.date.today().isoformat()}\t{sid}\t{exp}\t{arm}\t{data.get('cwd', '')}\n")
     if arm == "off":
         return
     root = repo_root(data.get("cwd"))
@@ -295,11 +298,10 @@ def _selftest():
     assert add_roadmap_line("# R\n## Abzweige\n- [ ] a\n\n## Later\n- b\n", "x") == "# R\n## Abzweige\n- [ ] a\n- [ ] x\n\n## Later\n- b\n"
     assert add_roadmap_line("# R\n## Abzweige\n- [ ] a\n", "x") == "# R\n## Abzweige\n- [ ] a\n- [ ] x\n"
     assert project_name("/a/Instagram_Tech_Bot") == "instagram-tech-bot"
-    saved = os.environ.pop("ABZWEIG_EXPERIMENT", None)  # test the split itself, whatever the user set
+    saved = {k: os.environ.pop(k) for k in ("ABZWEIG_EXPERIMENT", "ABZWEIG_ARM") if k in os.environ}  # test the split itself
     arms = [arm_for(f"s{n}") for n in range(200)]
-    if saved is not None:
-        os.environ["ABZWEIG_EXPERIMENT"] = saved
     assert 70 < arms.count("on") < 130 and arm_for("s1") == arm_for("s1") and arm_for("") == "on"
+    os.environ.update(saved)
 
 
 if __name__ == "__main__":
