@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 5,
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/abzweig.py\" hook-start"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 5,
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/abzweig.py\" hook-stop"
+          }
+        ]
+      }
+    ]
+  }
+}

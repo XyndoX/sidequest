@@ -1,0 +1,43 @@
+---
+name: abzweig
+description: Use when a side-thought comes up mid-task (a bug, idea, open question or cleanup outside the current task), when a better approach for the current task appears, or when the user says "abzweig", "tangents", "Abzweige sortieren", "was ist geparkt" or wraps up a session with parked tangents. Parks tangents in an inbox, has a cheap worker check unclear ones, and triages kept ones into ROADMAP.md, the todo board and Obsidian.
+---
+
+# Abzweig
+
+People get side-thoughts while thinking and either chase them (losing the task) or forget them. Agents do the same: the fix for bug A notices B, then either the task balloons or B is lost in the thinking. This skill parks B as a work item and keeps the agent on A.
+
+## 1. Park
+Something worth doing that is not part of the current task:
+
+```sh
+abzweig add --kind bug|idea|question|cleanup --where FILE:LINE "one sentence"
+```
+
+Then continue the task. Threshold: only what you would tell a colleague. At most about 5 per session; more means you are wandering.
+
+## 2. Explore (unclear value)
+For a question or an idea where you can't tell if it's worth it:
+
+```sh
+abzweig explore ID              # free Hermes worker (NVIDIA) in a herdr pane, reads code only
+abzweig explore ID --lane gemini  # screens, visuals, huge files
+```
+
+It answers do / skip / ask with evidence and effort. Don't wait for it; read the report at triage. Hermes miscounts sometimes: check a verdict's evidence before acting on it.
+
+## 3. Plan change
+If a side-thought shows a clearly better approach for the CURRENT task, stop and say it in one block:
+
+> Planwechsel: OLD -> NEW. Why: ... Cost: ...
+
+Switch yourself when it stays in the same scope and is reversible (and log it with --kind plan). Otherwise ask the user before switching. Don't switch silently, and don't switch for "slightly nicer".
+
+## 4. Triage (end of substantive work, or when the user wraps up)
+`abzweig list`, then for each entry:
+- **Keep**: `abzweig triage ID --keep "roadmap line"` writes it under `## Abzweige` in the project's ROADMAP.md (NEXT-TASKS.md if there is no roadmap) and appends it to the project's `Abzweige.md` note in the Obsidian vault. Then put it on the todo board: `mcp__agent-todos__human_todo` with title `Abzweig: ...` and priority 3 (2 for real bugs). Write the roadmap line in the roadmap's language.
+- **Noise**: `abzweig triage ID --drop`.
+Show the user a short list: kept / dropped / plan changes.
+
+## Workers
+In an inception or ext-worker brief, park tangents the same way (the inbox is shared by all worktrees of a repo) and list their ids in the report, so the Architect triages them.

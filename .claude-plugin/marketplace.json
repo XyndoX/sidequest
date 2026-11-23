@@ -1,0 +1,16 @@
+{
+  "name": "abzweig",
+  "description": "Park agent side-thoughts as work items.",
+  "owner": {
+    "name": "XyndoX",
+    "url": "https://github.com/XyndoX"
+  },
+  "plugins": [
+    {
+      "name": "abzweig",
+      "source": "./",
+      "description": "Park agent side-thoughts as work items.",
+      "category": "productivity"
+    }
+  ]
+}
