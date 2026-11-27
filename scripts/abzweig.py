@@ -172,24 +172,37 @@ def cmd_explore(args, root):
     print(f"abzweig #{i['id']}: {lane} is checking it in a herdr pane ({name}); report -> {i['report']}")
 
 
+def parse_ids(spec):
+    """'5' | '1-3,7' -> ['5'] | ['1', '2', '3', '7']"""
+    out = []
+    for part in spec.split(","):
+        a, _, b = part.partition("-")
+        out += [str(n) for n in range(int(a), int(b) + 1)] if b else [a.strip()]
+    return out
+
+
 def cmd_triage(args, root):
+    """One id or a group ('1-32,40'): a group shares one roadmap line, every id is logged on its own."""
     items = load(root)
-    i = find(items, args[0])
+    group = [find(items, n) for n in parse_ids(args[0])]
     if "--drop" in args:
-        i["status"] = "dropped"
+        for i in group:
+            i["status"] = "dropped"
+            log_event(root, i["id"], "drop", i["kind"])
         save(root, items)
-        log_event(root, i["id"], "drop", i["kind"])
-        print(f"abzweig #{i['id']} dropped")
+        print(f"abzweig {args[0]} dropped")
         return
     line = args[args.index("--keep") + 1]
+    i = group[0]
     stamp = datetime.date.today().isoformat()
-    where = ", " + i["where"] if i["where"] else ""
+    ids = "#" + args[0] if len(group) > 1 else ""
+    where = ", " + i["where"] if i["where"] and len(group) == 1 else ""
     rm = os.path.join(root, "ROADMAP.md")
     if not os.path.exists(rm) and os.path.exists(os.path.join(root, "NEXT-TASKS.md")):
         rm = os.path.join(root, "NEXT-TASKS.md")
     old = open(rm).read() if os.path.exists(rm) else "# Roadmap\n"
-    open(rm, "w").write(add_roadmap_line(old, f"{line} (Abzweig {stamp}{where})"))
-    msg = f"abzweig #{i['id']} -> {os.path.basename(rm)}"
+    open(rm, "w").write(add_roadmap_line(old, f"{line} (Abzweig {stamp}{', ' + ids if ids else ''}{where})"))
+    msg = f"abzweig {args[0]} -> {os.path.basename(rm)}"
     if VAULT and os.path.isdir(VAULT):
         note = os.path.join(VAULT, OBS_DIR, project_name(root), "Abzweige.md")
         os.makedirs(os.path.dirname(note), exist_ok=True)
@@ -197,17 +210,19 @@ def cmd_triage(args, root):
             p = project_name(root)
             open(note, "w").write(f"---\ntitle: Abzweige - {p}\ntags:\n  - personal\n  - personal/{p}\n---\n\n# Abzweige\n\nSide-thoughts parked by agents and kept for the roadmap.\n\n")
         verdict = ""
-        if i.get("report") and os.path.exists(i["report"]):
+        if len(group) == 1 and i.get("report") and os.path.exists(i["report"]):
             verdict = " - explored: " + " ".join(open(i["report"]).read().split())[:300]
-        open(note, "a").write(f"+ {stamp} [{i['kind']}] {line}{' (' + i['where'] + ')' if i['where'] else ''}{verdict}\n")
+        open(note, "a").write(f"+ {stamp} [{i['kind']}] {line}{' ' + ids if ids else ''}{' (' + i['where'] + ')' if where else ''}{verdict}\n")
         msg += " + Obsidian " + note
-    i["status"] = "done"
+    for i in group:
+        i["status"] = "done"
+        log_event(root, i["id"], "keep", i["kind"], rm + "\x1f" + line)
     save(root, items)
-    log_event(root, i["id"], "keep", i["kind"], rm + "\x1f" + line)
     print(msg + ". Now put it on the todo board (mcp__agent-todos__human_todo, title 'Abzweig: ...', priority 3).")
 
 
-HARVEST_HEAD = re.compile(r"(?i)suspicious|not done|left|risk|open|nebenfund|side.?finding|found|unverified|follow.?up|concern")
+# Only headings that name side-findings; "known limits", "not done", "risks", "unverified" are documentation, not tangents.
+HARVEST_HEAD = re.compile(r"(?i)nebenfund|side.?finding|suspicious|follow.?up|abzweig")
 WHERE = re.compile(r"[\w./\[\]()-]+\.(?:tsx?|jsx?|py|md|json|sql|swift|kt|sh|toml|ya?ml)(?::\d+(?:-\d+)?)?")
 
 
@@ -289,14 +304,17 @@ def cmd_stats(args, root):
     if not os.path.exists(EVENTS):
         print("abzweig: no events yet")
         return
-    c = {}
+    c, origin = {}, {}  # origin: (repo, id) -> arm of the session that parked it (or "harvest")
     for l in open(EVENTS):
         f = l.rstrip("\n").split("\t")
         if len(f) < 6:
             continue
-        a = arm_of.get(f[1], "no-experiment")
+        key = (f[2], f[3])
+        if f[4] in ("add", "harvest"):
+            origin[key] = "harvest" if f[4] == "harvest" else arm_of.get(f[1], "no-experiment")
+        a = origin.get(key, arm_of.get(f[1], "no-experiment"))  # triage counts for the parking arm, not the triaging one
         s = c.setdefault(a, {"add": 0, "plan": 0, "explore": 0, "keep": 0, "drop": 0, "done": 0})
-        if f[4] == "add":
+        if f[4] in ("add", "harvest"):
             s["add"] += 1
             s["plan"] += f[5] == "plan"
         elif f[4] in s:
@@ -306,6 +324,8 @@ def cmd_stats(args, root):
             if os.path.exists(path) and ("- [x] " + line) in open(path).read():
                 s["done"] += 1
     sessions = collections.Counter(arm_of.values())
+    for a in sessions:  # an arm with sessions but no events still shows (the "off" control parks nothing)
+        c.setdefault(a, {"add": 0, "plan": 0, "explore": 0, "keep": 0, "drop": 0, "done": 0})
     print("| Arm | Sessions | Parked | Plan changes | Explored | Kept | Dropped | Kept and done | Keep rate |")
     print("|---|---|---|---|---|---|---|---|---|")
     for a, s in sorted(c.items()):
@@ -394,6 +414,9 @@ def _selftest():
     assert _version("/c/abzweig/0.10.0/s.py") > _version("/c/abzweig/0.9.1/s.py") > _version("/x/s.py")
     rep = "# r\n## Done\n- did x in a.ts\n## Suspicious\n- **Bug**: foo() is wrong at src/a.ts:12, never called\n- abzweig #3 parked\nNebenfunde: keine\n## Verification\n- tsc ok here and more\n"
     assert harvest_items(rep) == [("bug", "src/a.ts:12", "Bug: foo() is wrong at src/a.ts:12, never called")], harvest_items(rep)
+    lim = "# r\n## Known limits\n- grep misses $CAT .env here\n## Not done / risks\n- no screenshot taken of the UI\n## Nebenfunde\n- stale cache in src/b.ts:3 is never cleared\n"
+    assert [t for _, _, t in harvest_items(lim)] == ["stale cache in src/b.ts:3 is never cleared"], harvest_items(lim)
+    assert parse_ids("5") == ["5"] and parse_ids("1-3,7") == ["1", "2", "3", "7"]
     saved = {k: os.environ.pop(k) for k in ("ABZWEIG_EXPERIMENT", "ABZWEIG_ARM") if k in os.environ}  # test the split itself
     arms = [arm_for(f"s{n}") for n in range(200)]
     assert 70 < arms.count("on") < 130 and arm_for("s1") == arm_for("s1") and arm_for("") == "on"
