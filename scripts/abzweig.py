@@ -321,7 +321,8 @@ def cmd_stats(args, root):
             s[f[4]] += 1
         if f[4] == "keep" and len(f) > 6 and "\x1f" in f[6]:
             path, line = f[6].split("\x1f", 1)
-            if os.path.exists(path) and ("- [x] " + line) in open(path).read():
+            flat = lambda t: " ".join(t.split())  # prettier may wrap the roadmap line
+            if os.path.exists(path) and flat("- [x] " + line) in flat(open(path).read()):
                 s["done"] += 1
     sessions = collections.Counter(arm_of.values())
     for a in sessions:  # an arm with sessions but no events still shows (the "off" control parks nothing)
