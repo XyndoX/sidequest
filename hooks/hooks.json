@@ -6,7 +6,7 @@
           {
             "type": "command",
             "timeout": 5,
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/abzweig.py\" hook-start"
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/sidequest.py\" hook-start"
           }
         ]
       }
@@ -17,7 +17,7 @@
           {
             "type": "command",
             "timeout": 5,
-            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/abzweig.py\" hook-stop"
+            "command": "python3 -I \"${CLAUDE_PLUGIN_ROOT}/scripts/sidequest.py\" hook-stop"
           }
         ]
       }

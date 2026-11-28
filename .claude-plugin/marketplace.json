@@ -1,15 +1,15 @@
 {
-  "name": "abzweig",
-  "description": "Park agent side-thoughts as work items.",
+  "name": "sidequest",
+  "description": "Park your coding agent's side findings instead of chasing or forgetting them: a one-line inbox, a stated plan change when a finding contradicts the plan, triage into ROADMAP.md and Obsidian, and a built-in A/B test that shows whether it helps.",
   "owner": {
     "name": "XyndoX",
     "url": "https://github.com/XyndoX"
   },
   "plugins": [
     {
-      "name": "abzweig",
+      "name": "sidequest",
       "source": "./",
-      "description": "Park agent side-thoughts as work items.",
+      "description": "Park your coding agent's side findings instead of chasing or forgetting them: a one-line inbox, a stated plan change when a finding contradicts the plan, triage into ROADMAP.md and Obsidian, and a built-in A/B test that shows whether it helps.",
       "category": "productivity"
     }
   ]

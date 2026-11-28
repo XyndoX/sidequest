@@ -1,10 +1,18 @@
 {
-  "name": "abzweig",
-  "version": "0.3.2",
-  "description": "Park side-thoughts instead of following or forgetting them: agents log tangents to an inbox, a cheap worker checks the unclear ones, a better approach for the current task triggers a stated plan change, and kept tangents land in the roadmap, the todo board and Obsidian.",
+  "name": "sidequest",
+  "version": "0.4.0",
+  "description": "Park your coding agent's side findings instead of chasing or forgetting them: a one-line inbox, a stated plan change when a finding contradicts the plan, triage into ROADMAP.md and Obsidian, and a built-in A/B test that shows whether it helps.",
   "author": {
     "name": "XyndoX"
   },
-  "homepage": "https://github.com/XyndoX/abzweig",
-  "license": "MIT"
+  "homepage": "https://github.com/XyndoX/sidequest",
+  "license": "MIT",
+  "keywords": [
+    "claude-code",
+    "agents",
+    "tangents",
+    "side-findings",
+    "roadmap",
+    "obsidian"
+  ]
 }

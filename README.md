@@ -1,31 +1,56 @@
-# abzweig
+# sidequest
 
-When people think, side-thoughts pop up. We either chase them and lose the task, or forget them. Agents do the same, only inside their thinking where nobody sees it.
+**Your coding agent notices things. sidequest makes sure it neither chases them nor forgets them.**
 
-**abzweig** ("turn-off", German) makes agents park those side-thoughts instead:
+While fixing bug A, an agent spots bug B, a stale cache, a wrong assumption in the brief. Then one of two things happens: the task balloons, or B vanishes into the agent's thinking where nobody ever sees it again. sidequest gives the agent a third option: park B as a work item in one command and get back to A.
 
-- **Park**: `abzweig add --kind bug|idea|question|cleanup --where file:line "..."`. The agent keeps working on its task.
-- **Explore**: `abzweig explore ID` lets a cheap worker (an `ext-worker` lane, by default a free NVIDIA model via Hermes) check in a herdr pane whether the idea is worth it.
-- **Plan change**: when a side-thought shows a better approach for the current task, the agent states `Planwechsel: old -> new, why, cost`. It switches on its own only when the change is in scope and reversible; otherwise it asks.
-- **Triage**: kept items go to the project's `ROADMAP.md` (section `## Abzweige`), an `Abzweige.md` note in Obsidian and the agent-todos board.
+A [Claude Code](https://claude.com/claude-code) plugin: one Python file, no dependencies, about 250 tokens of rule per session.
 
-- **Harvest**: `abzweig harvest` parks the points under "Suspicious", "Not done", "Risks" and similar headings of worker reports (`.inception/*.report.md`), so findings that workers write down anyway are not lost.
+## How it works
 
-Agents rarely notice a side-thought by themselves, so abzweig asks at fixed points instead. A SessionStart hook loads the short rule and links `~/.local/bin/abzweig`. A Stop hook harvests new worker reports and asks once per session: if the session changed files and parked nothing, it asks for side-findings ("Nebenfunde: keine" is a valid answer); if 3 or more are open, it asks for triage. Other agent CLIs get the rule in their prompt (`ext-worker` adds it for agy; `ABZWEIG_ARM=off` leaves it out). `ABZWEIG_SESSION` names the session for entries made outside Claude Code. The inbox is `<repo>/.abzweig/inbox.jsonl`, git-excluded and shared by worktrees.
+```sh
+sidequest add --kind bug --where src/cache.ts:42 "cache is never invalidated after logout"
+# sidequest #7 parked (bug). Back to the task.
+```
 
-The Obsidian note goes to `ABZWEIG_VAULT`, or to your iCloud Obsidian vault if there is exactly one. `explore` needs `ext-worker` and herdr.
+- **Park:** `sidequest add --kind bug|idea|question|cleanup|plan`. The agent keeps working.
+- **Explore:** `sidequest explore ID` hands an unclear idea to a cheap worker model, which answers do / skip / ask with evidence. Optional, needs `ext-worker` and herdr.
+- **Plan change:** if a finding contradicts the plan or shows a clearly better approach for the current task, the agent writes `Plan change: OLD -> NEW, why` before it deviates. It switches on its own only when the change is in scope and reversible; otherwise it asks you.
+- **Harvest:** `sidequest harvest` collects the "Side findings", "Suspicious" and "Follow-up" sections of worker reports (`.inception/*.report.md`), so what sub-agents write down is not lost.
+- **Triage:** `sidequest triage ID --keep "roadmap line"` puts a kept item under `## Side quests` in the project's `ROADMAP.md` (or `NEXT-TASKS.md`) and into a `Side quests.md` note in your Obsidian vault. `--drop` discards noise. `triage 3-9,12 --keep "..."` merges several items into one line.
 
-## Does it help? (built-in A/B test)
-By default each session is put in arm **on** (rule loaded) or **off** (no rule) by a hash of its session id and logged to `~/.claude/sculpt/experiments.tsv`. Two reports:
-- `abzweig stats`: per arm, how many tangents were parked, explored, kept or dropped, how many plan changes, and how many kept ones were later ticked `[x]` in the roadmap. The keep rate shows whether the tangents are worth anything.
-- `/sculpt:usage --experiment abzweig` (needs the [sculpt](https://github.com/XyndoX/sculpt) plugin): tokens, tokens per prompt, interrupts, corrections and your `/sculpt:rate` scores per arm.
+Agents rarely stop to notice a side-thought by themselves, so sidequest asks at fixed points:
 
-Set `ABZWEIG_EXPERIMENT=off` to load the rule in every session once you've decided.
+- A **SessionStart hook** loads the short rule and links `~/.local/bin/sidequest`.
+- A **Stop hook** asks once per session. If the session changed files and parked nothing, it asks for side findings ("Side findings: none" is a valid answer). If 3 or more items are open, it suggests triage.
+
+The inbox lives at `<repo>/.sidequest/inbox.jsonl`. It is git-excluded and shared by all worktrees of the repo, so parallel agents feed one list.
+
+## Does it actually help? Built-in A/B test
+
+Rules for agents are easy to add and hard to judge, so sidequest measures itself. Each session lands in arm **on** (rule loaded) or **off** (no rule) by a hash of its session id.
+
+- `sidequest stats` shows, per arm: items parked, explored, kept and dropped, plan changes, and how many kept items were later ticked `[x]` in the roadmap. The last number is the one that matters.
+- `/sculpt:usage --experiment sidequest` (with the [sculpt](https://github.com/XyndoX/sculpt) plugin) compares tokens, interrupts, corrections and your ratings per arm.
+
+Once you have decided, set `SIDEQUEST_EXPERIMENT=off` to load the rule in every session.
 
 ## Install
+
 ```sh
-claude plugin marketplace add XyndoX/abzweig
-claude plugin install abzweig@abzweig
+claude plugin marketplace add XyndoX/sidequest
+claude plugin install sidequest@sidequest
 ```
+
+Restart Claude Code. Other agent CLIs can get the rule in their prompt via `sidequest rule`.
+
+## Configuration
+
+| Variable | Effect |
+|---|---|
+| `SIDEQUEST_VAULT` | Obsidian vault for the notes. Default: your iCloud Obsidian vault, if there is exactly one. |
+| `SIDEQUEST_EXPERIMENT=off` | No A/B split; the rule loads in every session. |
+| `SIDEQUEST_ARM=on\|off` | Force an arm, e.g. for side-by-side tests. |
+| `SIDEQUEST_SESSION` | Session name for entries made outside Claude Code. |
 
 MIT licensed.
