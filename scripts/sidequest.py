@@ -258,7 +258,7 @@ def harvest_items(text):
     return res
 
 
-def cmd_harvest(args, root, quiet=False):
+def cmd_harvest(args, root, quiet=False, sid=None):
     """Park the side-findings of worker reports (.inception/*.report.md) that were not harvested yet."""
     import glob
     paths = args or sorted(glob.glob(os.path.join(root, ".inception", "*.report.md")))
@@ -277,7 +277,7 @@ def cmd_harvest(args, root, quiet=False):
                 continue
             ident = max([i["id"] for i in items] or [0]) + 1
             items.append({"id": ident, "ts": datetime.datetime.now().isoformat(timespec="minutes"), "kind": kind, "where": where,
-                          "text": text, "status": "open", "session": "harvest:" + os.path.basename(p), "report": ""})
+                          "text": text, "status": "open", "session": "harvest:" + os.path.basename(p), "harvested_in": sid or session_id(), "report": ""})
             texts.add(text)
             log_event(root, ident, "harvest", kind, os.path.basename(p))
             n += 1
@@ -379,6 +379,11 @@ def session_edited(transcript):
     return bool(re.search(r'"name":\s*"(?:Edit|Write|MultiEdit|NotebookEdit)"|await (?:edit|write)\(|git commit', txt))
 
 
+def mine(items, sid):
+    """Open side quests this session parked or harvested; older ones are SessionStart's job."""
+    return [i for i in items if sid and i["status"] in ("open", "exploring") and sid in (i.get("session"), i.get("harvested_in"))]
+
+
 def hook_stop():
     data = json.loads(sys.stdin.read() or "{}")
     if data.get("stop_hook_active"):
@@ -389,15 +394,17 @@ def hook_stop():
     root = repo_root(data.get("cwd"))
     import glob
     if glob.glob(os.path.join(root, ".inception", "*.report.md")):
-        cmd_harvest([], root, quiet=True)
+        cmd_harvest([], root, quiet=True, sid=sid)
     flag = os.path.join(SCULPT, "sidequest-asked", sid or "x")
     if os.path.exists(flag):
         return
     items = load(root) if os.path.isdir(os.path.join(root, ".sidequest")) else []
-    mine_open = [i for i in items if i["status"] in ("open", "exploring") and (i.get("session") in ("", sid) or i.get("session", "").startswith("harvest:"))]
+    if not session_edited(data.get("transcript_path")):
+        return  # a session that changed nothing has nothing to triage; old items are announced at SessionStart
+    mine_open = mine(items, sid)
     if len(mine_open) >= 3:
         reason = f"{len(mine_open)} Side quests are parked. If the task is finished, triage them now (sidequest list, then triage --keep/--drop and the todo board). If not, ignore this and continue."
-    elif session_edited(data.get("transcript_path")) and not any(i.get("session") == sid for i in items):
+    elif not any(i.get("session") == sid for i in items):
         reason = ("Before you stop (asked once per session): did this work turn up side-findings outside the task, such as a bug, "
                   "odd or stale code, a wrong assumption, an open question? Park each with sidequest add, or reply 'Side findings: none'.")
     else:
@@ -417,6 +424,9 @@ def _selftest():
     assert harvest_items(rep) == [("bug", "src/a.ts:12", "Bug: foo() is wrong at src/a.ts:12, never called")], harvest_items(rep)
     lim = "# r\n## Known limits\n- grep misses $CAT .env here\n## Not done / risks\n- no screenshot taken of the UI\n## Nebenfunde\n- stale cache in src/b.ts:3 is never cleared\n"
     assert [t for _, _, t in harvest_items(lim)] == ["stale cache in src/b.ts:3 is never cleared"], harvest_items(lim)
+    its = [{"status": "open", "session": "s1"}, {"status": "open", "session": ""}, {"status": "open", "session": "harvest:a", "harvested_in": "s0"},
+           {"status": "open", "session": "harvest:b", "harvested_in": "s1"}, {"status": "kept", "session": "s1"}]
+    assert mine(its, "s1") == [its[0], its[3]] and mine(its, "") == []
     assert parse_ids("5") == ["5"] and parse_ids("1-3,7") == ["1", "2", "3", "7"]
     saved = {k: os.environ.pop(k) for k in ("SIDEQUEST_EXPERIMENT", "SIDEQUEST_ARM") if k in os.environ}  # test the split itself
     arms = [arm_for(f"s{n}") for n in range(200)]
