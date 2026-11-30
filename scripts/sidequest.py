@@ -68,10 +68,34 @@ def repo_root(cwd=None):
     return os.path.abspath(cwd or os.getcwd())
 
 
+def has_inbox(root):
+    return any(os.path.isdir(os.path.join(root, n)) for n in (".sidequest", ".abzweig"))
+
+
+def migrate_old(d, old):
+    """Merge items an abzweig (<0.4) session parked in .abzweig/ into .sidequest/, then remove .abzweig/."""
+    src, dst = os.path.join(old, "inbox.jsonl"), os.path.join(d, "inbox.jsonl")
+    items = [json.loads(l) for l in open(dst) if l.strip()] if os.path.exists(dst) else []
+    texts, n = {i["text"] for i in items}, max([i["id"] for i in items] or [0])
+    new = [i for i in ([json.loads(l) for l in open(src) if l.strip()] if os.path.exists(src) else []) if i["text"] not in texts]
+    for i in new:
+        n += 1
+        i["old_abzweig_id"], i["id"] = i["id"], n
+    if new:
+        with open(dst, "a") as f:
+            f.writelines(json.dumps(i, ensure_ascii=False) + "\n" for i in new)
+    shutil.rmtree(old)
+
+
 def inbox_path(root):
-    d = os.path.join(root, ".sidequest")
+    d, old = os.path.join(root, ".sidequest"), os.path.join(root, ".abzweig")
+    if os.path.isdir(d) and os.path.isdir(old):
+        migrate_old(d, old)  # an old session wrote to .abzweig/ after the move
     if not os.path.isdir(d):
-        os.makedirs(d)
+        if os.path.isdir(old):
+            os.rename(old, d)  # abzweig <0.4 inbox, ids and harvested.json stay valid
+        else:
+            os.makedirs(d)
         excl = os.path.join(root, ".git", "info", "exclude")
         if os.path.isdir(os.path.dirname(excl)):
             txt = open(excl).read() if os.path.exists(excl) else ""
@@ -365,7 +389,7 @@ def hook_start():
     if arm == "off":
         return
     root = repo_root(data.get("cwd"))
-    pending = [i for i in load(root) if i["status"] in ("open", "exploring")] if os.path.isdir(os.path.join(root, ".sidequest")) else []
+    pending = [i for i in load(root) if i["status"] in ("open", "exploring")] if has_inbox(root) else []
     ctx = RULE + (f"\n{len(pending)} parked Side quests from earlier sessions wait in this repo (sidequest list); offer the user to triage them." if pending else "")
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ctx}}))
 
@@ -398,7 +422,7 @@ def hook_stop():
     flag = os.path.join(SCULPT, "sidequest-asked", sid or "x")
     if os.path.exists(flag):
         return
-    items = load(root) if os.path.isdir(os.path.join(root, ".sidequest")) else []
+    items = load(root) if has_inbox(root) else []
     if not session_edited(data.get("transcript_path")):
         return  # a session that changed nothing has nothing to triage; old items are announced at SessionStart
     mine_open = mine(items, sid)
@@ -427,6 +451,12 @@ def _selftest():
     its = [{"status": "open", "session": "s1"}, {"status": "open", "session": ""}, {"status": "open", "session": "harvest:a", "harvested_in": "s0"},
            {"status": "open", "session": "harvest:b", "harvested_in": "s1"}, {"status": "kept", "session": "s1"}]
     assert mine(its, "s1") == [its[0], its[3]] and mine(its, "") == []
+    import tempfile
+    with tempfile.TemporaryDirectory() as t:  # .abzweig/ alone is renamed; a later .abzweig/ is merged by text and removed
+        os.makedirs(t + "/.abzweig"); open(t + "/.abzweig/inbox.jsonl", "w").write('{"id": 1, "text": "a", "status": "open"}\n')
+        assert has_inbox(t) and [i["text"] for i in load(t)] == ["a"] and not os.path.isdir(t + "/.abzweig")
+        os.makedirs(t + "/.abzweig"); open(t + "/.abzweig/inbox.jsonl", "w").write('{"id": 1, "text": "a"}\n{"id": 7, "text": "b", "status": "open"}\n')
+        assert [(i["id"], i["text"], i.get("old_abzweig_id")) for i in load(t)] == [(1, "a", None), (2, "b", 7)] and not os.path.isdir(t + "/.abzweig")
     assert parse_ids("5") == ["5"] and parse_ids("1-3,7") == ["1", "2", "3", "7"]
     saved = {k: os.environ.pop(k) for k in ("SIDEQUEST_EXPERIMENT", "SIDEQUEST_ARM") if k in os.environ}  # test the split itself
     arms = [arm_for(f"s{n}") for n in range(200)]
