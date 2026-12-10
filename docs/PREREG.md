@@ -37,6 +37,8 @@ Everything logged before **2026-12-10** is pilot data: it was looked at while de
 Each has visible tests that pass, a hidden check that fails until the task is done, and 3 planted defects that no test covers:
 typically one logic bug, one stale or misleading comment, one wrong README statement. Built by Sonnet agents, verified with
 `bench/run.py check`. Do not change tasks after the first scored run; add new ones as t17+.
+Scored runs use the GitHub Actions workflow `bench` (clean Ubuntu runner, Claude Code + only this plugin, no personal CLAUDE.md),
+so anyone can reproduce them; local runs are pilots.
 
 ## Pilot runs (not evidence)
 

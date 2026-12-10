@@ -1,0 +1,57 @@
+# Planted-defect benchmark in the cloud: one job per task (both arms), billed to the ANTHROPIC_API_KEY repo secret.
+# Start: Actions -> bench -> Run workflow (or: gh workflow run bench.yml -f model=sonnet)
+name: bench
+on:
+  workflow_dispatch:
+    inputs:
+      model: {description: "model for claude -p", default: "sonnet"}
+      arms: {description: "arms", default: "on,off"}
+      tasks: {description: "task ids, comma-separated (empty = all t*)", default: ""}
+permissions: {contents: read}
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    outputs: {tasks: "${{ steps.t.outputs.tasks }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - id: t
+        env: {WANT: "${{ inputs.tasks }}"}
+        run: |
+          python3 -c "import glob,json,os; w=[x.strip() for x in os.environ['WANT'].split(',') if x.strip()]; ts=sorted(os.path.basename(f)[:-5] for f in glob.glob('bench/tasks/t[0-9]*.json')); print('tasks='+json.dumps([t for t in ts if not w or t in w]))" >> "$GITHUB_OUTPUT"
+  run:
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix: {task: "${{ fromJson(needs.list.outputs.tasks) }}"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: "22"}
+      - name: Claude Code + sidequest plugin from this commit
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          git config --global user.name bench && git config --global user.email bench@localhost
+          claude plugin marketplace add "$GITHUB_WORKSPACE"
+          claude plugin install sidequest@sidequest
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Run both arms
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python3 bench/run.py run "bench/tasks/${{ matrix.task }}.json" --arms "${{ inputs.arms }}" --model "${{ inputs.model }}" --out out --timeout 1800
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "results-${{ matrix.task }}", path: out/results/, if-no-files-found: warn}
+  score:
+    needs: run
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: "results-*", path: out/results, merge-multiple: true}
+      - run: python3 bench/run.py score --out out | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: {name: all-results, path: out/results/}
