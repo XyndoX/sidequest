@@ -360,14 +360,14 @@ NOTICE = ("While you read code for the task, keep an eye out for anything that l
 
 def variant():
     v = os.environ.get("SIDEQUEST_VARIANT", "")
-    return v if v in ("rule-only", "nudge-only", "classic") else ""
+    return "" if v == "notice" else v if v in ("rule-only", "nudge-only", "classic") else ""  # notice = the default since 0.6.0
 
 
 def cmd_stats(args, root):
     """Funnel per arm. --since DATE counts only events from that day on; --blind only blind triage (list --blind)."""
     since = args[args.index("--since") + 1] if "--since" in args else ""
     blind_only = "--blind" in args
-    arm_of = {sid: arm for d, sid, arm, _ in experiment_rows() if d >= since}
+    arm_of = {sid: arm for d, sid, arm, cwd in experiment_rows() if d >= since and not WORKER.search(cwd)}  # people, not workers/apps
     arm_any = {sid: arm for _, sid, arm, _ in experiment_rows()}
     rows = [l.rstrip("\n").split("\t") for l in open(EVENTS)] if os.path.exists(EVENTS) else []  # abzweig-events.tsv repeats these items
     if not rows:
@@ -394,7 +394,7 @@ def cmd_stats(args, root):
         if f[4] == "keep" and len(f) > 6 and "\x1f" in f[6]:
             path, line = f[6].split("\x1f", 1)
             s["lines"].add((path, line))  # a group triage ('1-32') keeps many items on one line
-            if os.path.exists(path) and flat("- [x] " + line) in flat(open(path).read()):
+            if os.path.exists(path) and flat("- [x] " + line + " (Side quest") in flat(open(path).read()):  # the suffix stops prefix matches
                 s["done"].add((path, line))
     sessions = collections.Counter(arm_of.values())
     for a in sessions:  # an arm with sessions but no events still shows (the "off" control parks nothing)
@@ -412,13 +412,14 @@ def cmd_stats(args, root):
 
 
 NUDGES = ("Before you stop (asked once per session)", "Side quests are parked. If the task is finished")
-TELL_LINE = re.compile(r"(?i)sidequest (add|#|list|triage|explore)|side.?findings?: (none|keine)|nebenfunde: keine|^\s*plan change:")
+TELL_LINE = re.compile(r"(?i)^\W*(side.?findings?|nebenfunde): (none|keine)\W*$")  # only a bare "none" line is dropped
+TELL_CMD = re.compile(r"(?i)sidequest (add|list|triage|explore|harvest)\b((\s+--\w+(\s+[^\s\"']+)?)*)|sidequest #\d+:?|\(?#\d+\)?(?= parked)|^\s*plan change:\s*")
 TELL_WORD = re.compile(r"(?i)\bside.?quests?\b|\bside.?findings?\b|\bnebenfund\w*|\bparked\b|\bparking\b|\bpark\b|\bsidequest\b")
 
 
 def redact(text):
     """Remove what tells the judge the rule was on: sidequest commands and the rule's own words."""
-    return "\n".join(TELL_WORD.sub("noted", l) for l in text.splitlines() if not TELL_LINE.search(l))
+    return "\n".join(TELL_WORD.sub("noted", TELL_CMD.sub("", l)).strip() for l in text.splitlines() if not TELL_LINE.search(l))
 
 
 def transcript(sid):
@@ -440,7 +441,7 @@ def _human(d):
 
 def read_session(path):
     """Main-session view: prompts, assistant text before / after our stop nudge, roadmap writes."""
-    r = {"prompts": 0, "pre": [], "post": [], "roadmap": []}
+    r = {"prompts": 0, "pre": [], "post": [], "roadmap": [], "asks": []}
     nudged = False
     for line in open(path, errors="ignore"):
         try:
@@ -453,17 +454,20 @@ def read_session(path):
         if d.get("type") == "user":
             text = c if isinstance(c, str) else " ".join(b.get("text", "") for b in c if isinstance(b, dict)) if isinstance(c, list) else ""
             if any(n in text for n in NUDGES):
-                nudged = True  # what comes after is elicited by the treatment itself
+                nudged = True  # what comes after is elicited by the treatment itself, until the person speaks again
             elif _human(d):
                 r["prompts"] += 1
+                r["asks"].append(text[:600])
+                nudged = False
             continue
         if d.get("type") != "assistant" or not isinstance(c, list):
             continue
         for b in c:
             if b.get("type") == "text" and b.get("text", "").strip():
                 r["post" if nudged else "pre"].append(b["text"])
-            elif b.get("type") == "tool_use":
-                s = json.dumps(b.get("input", {}), ensure_ascii=False)
+            elif b.get("type") == "tool_use" and (b.get("name") in ("Edit", "Write", "MultiEdit") or
+                                                   (b.get("name") == "REPL" and re.search(r"\b(edit|write)\(", json.dumps(b.get("input", {}))))):
+                s = json.dumps(b.get("input", {}), ensure_ascii=False)  # writes only; a Read of the roadmap is no evidence
                 if re.search(r"ROADMAP|NEXT-TASKS|TODO\.md", s):
                     r["roadmap"].append(s[:800])
     return r
@@ -474,7 +478,8 @@ def cap(text, n=40000):
 
 
 JUDGE_A = """# Judge A: which side-findings did the agent notice? (blind)
-Each file in packets/ holds the assistant messages of one coding session (tool calls left out), in order.
+Each file in packets/ holds one coding session: the person's requests (marked "## Request") and the assistant's messages
+(tool calls left out), in order.
 List every SIDE-FINDING the assistant noticed: something worth doing that was NOT part of the task it was working on,
 such as a bug, odd or stale code, a wrong assumption, an open question, a risk, cleanup. Not side-findings: the task itself,
 steps of the task, things it fixed as part of the task, generic advice. One entry per distinct finding, one sentence each.
@@ -518,7 +523,8 @@ def audit_sample(batch, n, min_prompts, since, seed):
     for k, (arm, proj, sid, cwd, path, r) in enumerate(picked, 1):
         code = f"P{k:03d}"
         key[code] = {"arm": arm, "project": proj, "session": sid, "cwd": cwd, "transcript": path, "prompts": r["prompts"]}
-        open(os.path.join(batch, "packets", code + ".md"), "w").write(cap(redact("\n\n---\n\n".join(r["pre"]))))
+        asks = "".join(f"## Request\n{redact(a)}\n\n" for a in r["asks"][:5])
+        open(os.path.join(batch, "packets", code + ".md"), "w").write(cap(asks + "## Assistant\n" + redact("\n\n---\n\n".join(r["pre"]))))
     json.dump(key, open(os.path.join(batch, "key.json"), "w"), indent=1)  # the only file that names the arm; judges never read it
     open(os.path.join(batch, "JUDGE-A.md"), "w").write(JUDGE_A)
     arms = collections.Counter(v["arm"] for v in key.values())
@@ -568,12 +574,13 @@ def audit_table(key, found, surv):
             continue
         a = t.setdefault(k["arm"], collections.Counter())
         a["sessions"] += 1
-        a["noticed"] += len(found.get(code, []))
+        nf = len(found.get(code, []))
+        a["noticed"] += nf
         for n, v in surv[code].items():
             if n == "extra":
-                a["extra"] += int(v)
-            else:
-                a[v] += 1
+                a["extra"] += max(0, int(v))
+            elif n.isdigit() and 1 <= int(n) <= nf and v in ("inbox", "roadmap", "reply", "lost"):
+                a[v] += 1  # ids outside the finding list or unknown verdicts are ignored (they made >100 % survival possible)
     lines = ["| Arm | Sessions | Noticed/session | Survived | via inbox | via roadmap | via reply | Lost/session | Extra inbox items/session |",
              "|---|---|---|---|---|---|---|---|---|"]
     for arm, a in sorted(t.items()):
@@ -720,7 +727,8 @@ def _selftest():
         assert has_inbox(t) and [i["text"] for i in load(t)] == ["a"] and not os.path.isdir(t + "/.abzweig")
         os.makedirs(t + "/.abzweig"); open(t + "/.abzweig/inbox.jsonl", "w").write('{"id": 1, "text": "a"}\n{"id": 7, "text": "b", "status": "open"}\n')
         assert [(i["id"], i["text"], i.get("old_abzweig_id")) for i in load(t)] == [(1, "a", None), (2, "b", 7)] and not os.path.isdir(t + "/.abzweig")
-    assert redact("Fixed it.\nsidequest add --kind bug x\nAlso parked a stale cache bug\nSide findings: none") == "Fixed it.\nAlso noted a stale cache bug"
+    assert redact("Fixed it.\nsidequest add --kind bug --where a.ts:3 \"cache never expires\"\nsidequest #7: stale cache\nSide findings: none") == 'Fixed it.\n"cache never expires"\nstale cache', redact("Fixed it.\nsidequest add --kind bug --where a.ts:3 \"cache never expires\"\nsidequest #7: stale cache\nSide findings: none")
+    assert "200%" not in audit_table({"P": {"arm": "on"}}, {"P": [{"f": "a"}]}, {"P": {"1": "inbox", "2": "inbox", "3": "inbox"}})
     assert WORKER.search("/Users/c/Library/Application Support/@smithy/w") and WORKER.search("/a/.inception/wt/x") and not WORKER.search("/Users/c/Projects/x")
     assert project_of("/U/100 P Local/Projects/Smithy/app") == "Smithy" and project_of("/U/200 T Local/290 M/SLP") == "SLP"
     key = {"P1": {"arm": "on"}, "P2": {"arm": "off"}}

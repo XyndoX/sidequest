@@ -39,9 +39,11 @@ Rules for agents are easy to add and hard to judge, so sidequest measures itself
 The analysis plan, hypotheses and thresholds are in [docs/PREREG.md](docs/PREREG.md).
 
 **First benchmark results** (Sonnet, 16 tasks, 3 repeats, blind judge; details in PREREG): without sidequest the agent reported
-3 % of the planted side defects. With it, 12-22 %, and the task itself never suffered (every hidden test passed). The stop
+3 % of the planted side defects. With it, 12-22 %, and the task itself did not suffer (hidden tests passed in 239 of 240 runs). The stop
 question does most of the work; the rule alone does least. Since 0.6.0 the rule includes one look-out line, which won on
-the dev tasks and held on held-out tasks (+15 points vs off, 95 % CI +4 to +28) at about +13 % cost per session.
+the dev tasks and held on a second task set (+15 points vs off, 95 % CI +4 to +28) at about +13 % cost per session.
+That is short of the pre-registered bar (+30 points over 15+ tasks), and the second set had been seen in a pilot, so it is
+exploratory, not confirmed.
 
 Once you have decided, set `SIDEQUEST_EXPERIMENT=off` to load the rule in every session.
 

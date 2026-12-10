@@ -63,7 +63,9 @@ alone is weakest, and `notice` is best at modest cost. Judge verdicts: 10/10 cor
 Chosen for the held-out run: **on:notice**, against off and on. Found by the benchmark: `sidequest add --help` parked "--help"
 as an item (fixed in 0.5.5, before the held-out run).
 
-### Held-out run (t09-t16, 3 reps, run 48654389632, plugin 0.5.5)
+### Exploratory confirmation run (t09-t16, 3 reps, run 48654389632, plugin 0.5.5)
+
+Not a clean held-out test: t09-t16 were already scored (and two of them read by hand) in the pilot runs below.
 
 | Arm | Recall | vs off (95 % CI) | Other real findings/run | Cost $/run | Turns |
 |---|---|---|---|---|---|
@@ -71,8 +73,10 @@ as an item (fixed in 0.5.5, before the held-out run).
 | on | 9/72 (12 %) | +10 (+0 to +21) | 0.38 | 0.055 | 6.1 |
 | on:notice | 13/72 (18 %) | +15 (+4 to +28) | 0.08 | 0.052 | 5.3 |
 
-Tests passed in all 72 runs. `notice` met the criterion and became the default rule in 0.6.0 (old rule = variant `classic`).
-Caveat, checked by hand: `on` reported more real issues beyond the planted ones (task follow-ups such as unvalidated inputs
+Tests passed in all 72 runs. `notice` was the better variant and became the default rule in 0.6.0 (old rule = variant `classic`).
+**H4 is not met as written** (needs +30 points over 15+ tasks; this is +15 over 8 tasks). The evidence so far supports a smaller
+effect; a frozen run on new tasks t17+ decides it.
+"Other" findings are counted by the judge without the code, so they are unverified. Caveat, checked by hand: `on` reported more real issues beyond the planted ones (task follow-ups such as unvalidated inputs
 or a caller that does not use the new option); counting all real findings, `on` (18 in 24 runs) and `notice` (15) are close.
 So the look-out line mostly shifts attention toward inconsistencies. Next: a variant that asks for both, tested on new
 held-out tasks t17-t24 (t09-t16 are now used).
@@ -89,6 +93,17 @@ held-out tasks t17-t24 (t09-t16 are now used).
   $0.69 (off) vs $0.82 (on), +19 %. Regex score: off 6/48, on 10/48. **Hand-checked: off 2/48 (4 regex hits only named a function),
   on 8/48** (t13 was a false hit, t14 flagged the planted TODO but drew the wrong conclusion). On also parked 2 real findings that
   were not planted. Lesson: regex matching is too loose to score with; score by a blind judge or by hand, and run several repeats.
+
+## Codex review (2026-12-10) and fixes in 0.6.1
+
+An independent GPT-5.5 review found, among others: workflow inputs spliced into shell; no check that the treatment was
+delivered; hidden checks readable by the agent; `bool("false")` in judge parsing; >100 % audit survival possible; audit
+"after the nudge" window never closing; redaction deleting finding text; over-claims in this file. Fixed: inputs via env;
+per-run treatment receipt (hook log + no hook errors) and a peek check (transcript touching checks/results/other arms), with
+such runs left out of the table; work dirs outside the checkout; strict judge parsing; validated audit verdicts; the nudge
+window ends at the next human prompt; redaction keeps finding text; roadmap evidence = writes only; done-lines matched
+exactly. The dev and confirmation runs above were re-checked: 0 hook errors in all 48 jobs. Still open: real sandboxing of
+the agent (it can read the whole runner), completion dates for the 14-day measure.
 
 ## Known limits (state them in any write-up)
 

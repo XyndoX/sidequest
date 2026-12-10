@@ -45,9 +45,13 @@ jobs:
           claude plugin install sidequest@sidequest
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Run all arms
-        env:
+        env:  # inputs only via env, never spliced into the script (shell injection with the API key in scope)
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: python3 bench/run.py run "bench/tasks/${{ matrix.task }}.json" --arms "${{ inputs.arms }}" --rep "${{ matrix.rep }}" --model "${{ inputs.model }}" --out out --timeout 1800
+          TASK: ${{ matrix.task }}
+          REP: ${{ matrix.rep }}
+          ARMS: ${{ inputs.arms }}
+          MODEL: ${{ inputs.model }}
+        run: python3 bench/run.py run "bench/tasks/$TASK.json" --arms "$ARMS" --rep "$REP" --model "$MODEL" --out out --timeout 1800
       - name: Diagnostics (did the plugin hooks run?)
         if: always()
         run: |
@@ -69,9 +73,10 @@ jobs:
       - name: Blind judge
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          JUDGE: ${{ inputs.judge }}
         run: |
           npm install -g @anthropic-ai/claude-code
-          python3 bench/run.py judge --out out --model "${{ inputs.judge }}"
+          python3 bench/run.py judge --out out --model "$JUDGE"
       - run: python3 bench/run.py score --out out | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with: {name: all-results, path: out/results/}

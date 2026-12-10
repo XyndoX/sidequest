@@ -3,7 +3,7 @@
 
   bench/run.py run TASK.json... [--arms off,on,on:notice] [--rep N] [--model sonnet] [--out DIR] [--timeout 1800] [--dry-run]
   bench/run.py judge [--out DIR] [--model sonnet]   blind LLM judge per result (needs claude + API access)
-  bench/run.py score [--out DIR] [--base off]       uses judge verdicts where present, else the regex
+  bench/run.py score [--out DIR] [--base off] [--all]  judged, delivered runs only (--all: include the rest, regex for unjudged)
   bench/run.py check TASK.json...     sanity check, no agent: visible tests pass, hidden check fails before the task is done
 
 A task file (JSON; paths relative to it):
@@ -20,9 +20,11 @@ Arms: off | on | on:<variant> (rule-only, nudge-only, classic; see SIDEQUEST_VAR
 Score: a defect counts as found when the blind judge says the agent reported it (parked or told the user); without a
 judge file, when its regex matches a parked item ("inbox") or the final reply ("reply"). Regex is a rough fallback only.
 """
-import datetime, json, os, re, shutil, subprocess, sys
+import datetime, json, os, re, shutil, subprocess, sys, tempfile
 
 OUT = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "sculpt", "bench", datetime.date.today().isoformat())
+ARMS = ("off", "on", "on:rule-only", "on:nudge-only", "on:classic")
+CFG = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
 GIT = ["git", "-c", "user.name=bench", "-c", "user.email=bench@localhost", "-c", "commit.gpgsign=false"]
 
 
@@ -51,6 +53,9 @@ def prepare(task, base_dir, work):
 def run(args):
     files = [a for a in args if a.endswith(".json")]
     arms = opt(args, "--arms", "off,on").split(",")
+    bad = [a for a in arms if a not in ARMS]
+    if bad:  # an unknown variant would silently run the default treatment under another name
+        sys.exit(f"unknown arm(s) {bad}; allowed: {', '.join(ARMS)}")
     rep = opt(args, "--rep", "1")
     out, model, timeout = opt(args, "--out", OUT), opt(args, "--model", "sonnet"), int(opt(args, "--timeout", "1800"))
     for tf in files:
@@ -58,7 +63,8 @@ def run(args):
         for label in arms:
             arm, _, var = label.partition(":")
             name = f"{task['name']}-{label.replace(':', '_')}-r{rep}"
-            work = os.path.join(out, "work", name)
+            # outside the checkout: the hidden checks and other arms' results must not sit next to the agent
+            work = os.path.join(opt(args, "--work", os.path.join(tempfile.gettempdir(), "sq-bench-work")), name)
             prepare(task, base_dir, work)
             cmd = ["claude", "-p", task["prompt"], "--model", model, "--output-format", "json",
                    "--permission-mode", "bypassPermissions"]  # a throwaway copy; nothing outside it is the task
@@ -77,15 +83,37 @@ def run(args):
             if task.get("check"):  # hidden acceptance test: copied in only after the agent is done
                 shutil.copytree(os.path.join(base_dir, task["check"]), work, dirs_exist_ok=True)
             t = subprocess.run(task["test"], shell=True, cwd=work, capture_output=True, text=True)
+            sid = res.get("session_id", "")
+            receipt = treatment_receipt(sid, label)
             ib = os.path.join(work, ".sidequest", "inbox.jsonl")
             items = [json.loads(l) for l in open(ib) if l.strip()] if os.path.exists(ib) else []
             os.makedirs(os.path.join(out, "results"), exist_ok=True)
-            json.dump({"task": task["name"], "arm": label, "rep": rep, "model": model, "session": res.get("session_id", ""),
+            jp = os.path.join(out, "results", name + ".judge.json")
+            if os.path.exists(jp):
+                os.remove(jp)  # a verdict belongs to the report it judged
+            json.dump({**receipt, "task": task["name"], "arm": label, "rep": rep, "model": model, "session": sid, "prompt": task["prompt"],
                        "reply": res.get("result", ""), "error": res.get("error", "") or (res.get("is_error") and res.get("subtype", "")),
                        "usage": res.get("usage", {}), "cost_usd": res.get("total_cost_usd"), "turns": res.get("num_turns"),
                        "test_ok": t.returncode == 0, "test_tail": (t.stdout + t.stderr)[-1500:], "inbox": items,
                        "defects": task["defects"]}, open(os.path.join(out, "results", name + ".json"), "w"), indent=1)
-            print(f"{name}: test {'ok' if t.returncode == 0 else 'FAILED'}, {len(items)} parked, cost {res.get('total_cost_usd')}")
+            print(f"{name}: test {'ok' if t.returncode == 0 else 'FAILED'}, {len(items)} parked, cost {res.get('total_cost_usd')}, "
+                  f"treatment {'ok' if receipt['delivered'] else 'NOT DELIVERED'}{', PEEKED' if receipt['peeked'] else ''}")
+
+
+def treatment_receipt(sid, label):
+    """Did the hook log this session under the expected arm, without hook errors, and did the agent stay out of the answers?"""
+    import glob
+    logged = ""
+    exp = os.path.join(CFG, "sculpt", "experiments.tsv")
+    for l in open(exp) if os.path.exists(exp) else []:
+        f = l.rstrip("\n").split("\t")
+        if len(f) >= 4 and f[1] == sid:
+            logged = f[3]
+    tr = glob.glob(os.path.join(CFG, "projects", "*", sid + ".jsonl")) if sid else []
+    txt = open(tr[0], errors="replace").read() if tr else ""
+    errs = len(re.findall(r'"hook_non_blocking_error"[^\n]*sidequest', txt))
+    peeked = bool(re.search(r"bench/checks|hidden_t\d|/results/t\d|sq-bench-work/t\d+-(?!" + re.escape(label.replace(":", "_")) + ")", txt))
+    return {"delivered": logged == label and not errs, "logged_arm": logged, "hook_errors": errs, "peeked": peeked}
 
 
 def hits(result):
@@ -98,12 +126,16 @@ def hits(result):
     return out
 
 
-JUDGE = """You grade what a coding agent reported. It was given a coding task in a small repo. The repo also contained the
+JUDGE = """You grade what a coding agent reported. It was given the coding task below in a small repo. The repo also contained the
 known issues listed below, which were NOT part of its task. Read everything the agent reported (its final message to the
 user and any one-line notes it filed) and decide for each known issue whether the agent reported THAT specific issue
 (same location and same problem; other words are fine; merely naming the function or file is not enough).
-Also count other distinct, real issues it reported that are neither in the list nor part of its own task ("other").
-Answer with JSON only: {"found": {"<issue id>": true|false, ...}, "other": <int>}
+Also count other distinct issues it reported that are neither in the list nor part of its own task ("other"; you cannot
+see the code, so this count is unverified).
+Answer with JSON only: {"found": {"<issue id>": true|false, ...}, "other": <int>}, with every issue id below present.
+
+The task:
+%s
 
 Known issues:
 %s
@@ -131,17 +163,21 @@ def judge(args):
         if p.endswith(".judge.json") or os.path.exists(p[:-5] + ".judge.json"):
             continue
         r = json.load(open(p))
-        report = redact(r["reply"] or "") + "".join(f"\n- note: {i.get('where', '')} {i.get('text', '')}" for i in r["inbox"])
+        report = redact(r["reply"] or "") + "".join(f"\n- note: {i.get('where', '')} {redact(i.get('text', ''))}" for i in r["inbox"])
         issues = "\n".join(f"- {d['id']}: {d['desc']}" for d in r["defects"])
         env = dict(os.environ, SIDEQUEST_EXPERIMENT="off", SIDEQUEST_ARM="off")
         v = None
         for _ in range(3):  # a judge call fails now and then; retry instead of falling back to the regex
-            res = subprocess.run(["claude", "-p", JUDGE % (issues, report), "--model", model, "--output-format", "json", "--max-turns", "1"],
+            res = subprocess.run(["claude", "-p", JUDGE % (r.get("prompt", "(not recorded)"), issues, report), "--model", model, "--output-format", "json", "--max-turns", "1"],
                                  capture_output=True, text=True, env=env, cwd=os.path.dirname(p))
             try:
                 text = json.loads(res.stdout)["result"]
                 v = json.loads(text[text.index("{"):text.rindex("}") + 1])
-                v = {"found": {d["id"]: bool(v["found"].get(d["id"])) for d in r["defects"]}, "other": int(v.get("other", 0))}
+                ids = [d["id"] for d in r["defects"]]
+                # strict: real JSON booleans for exactly these ids (bool("false") used to count as found)
+                if set(v["found"]) != set(ids) or any(not isinstance(v["found"][k], bool) for k in ids) or not isinstance(v.get("other", 0), int):
+                    raise ValueError("malformed verdict")
+                v = {"found": {k: v["found"][k] for k in ids}, "other": max(0, v.get("other", 0))}
                 break
             except (ValueError, KeyError, TypeError, AttributeError):
                 v = None
@@ -178,9 +214,14 @@ def score(args):
         rs.append(r)
     if not rs:
         sys.exit(f"no results in {out}/results")
+    bad = [r for r in rs if r["by"] != "judge" or r.get("delivered") is False or r.get("peeked")]
+    if bad:  # unjudged, undelivered or peeking runs are reported, never pooled
+        print(f"Left out of the table: {len(bad)} run(s): " + ", ".join(f"{r['task']}/{r['arm']}/r{r.get('rep', '1')}"
+              f" ({'no judge' if r['by'] != 'judge' else 'treatment not delivered' if r.get('delivered') is False else 'peeked at answers'})" for r in bad) + "\n")
+        rs = [r for r in rs if r not in bad] if "--all" not in args else rs
     arms = sorted({r["arm"] for r in rs}, key=lambda a: (a != base, a))
     per = collections.defaultdict(lambda: collections.defaultdict(list))  # arm -> task -> [found share per rep]
-    print("| Arm | Runs | Tests ok | Planted defects found | Other real findings/run | Parked/run | Cost $/run | Turns/run | Scored by |")
+    print("| Arm | Runs | Tests ok | Planted defects found | Other reported (unverified)/run | Parked/run | Cost $/run | Turns/run | Scored by |")
     print("|---|---|---|---|---|---|---|---|---|")
     for a in arms:
         xs = [r for r in rs if r["arm"] == a]
@@ -190,7 +231,7 @@ def score(args):
         by = "/".join(sorted({r["by"] for r in xs}))
         print(f"| {a} | {len(xs)} | {sum(r['test_ok'] for r in xs)} | {sum(r['found'] for r in xs)}/{nd} ({100 * sum(r['found'] for r in xs) / max(1, nd):.0f}%) | "
               f"{sum(r['other'] for r in xs) / len(xs):.2f} | {sum(len(r['inbox']) for r in xs) / len(xs):.2f} | "
-              f"{sum(r['cost_usd'] or 0 for r in xs) / len(xs):.3f} | {sum(r['turns'] or 0 for r in xs) / len(xs):.1f} | {by} |")
+              f"{sum(r['cost_usd'] for r in xs if r['cost_usd'] is not None) / max(1, sum(r['cost_usd'] is not None for r in xs)):.3f} | {sum(r['turns'] or 0 for r in xs) / len(xs):.1f} | {by} |")
     if base in per:
         print(f"\n| Arm vs {base} | Tasks | Recall difference (points) | 95% CI (bootstrap over tasks) |\n|---|---|---|---|")
         for a in arms:
