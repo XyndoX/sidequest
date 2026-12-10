@@ -710,9 +710,9 @@ def _selftest():
     key = {"P1": {"arm": "on"}, "P2": {"arm": "off"}}
     tab = audit_table(key, {"P1": [{"f": "a"}, {"f": "b"}], "P2": [{"f": "c"}]}, {"P1": {"1": "inbox", "2": "lost", "extra": 1}, "P2": {"1": "lost", "extra": 0}})
     assert "| on | 1 | 2.00 | 50% | 1 | 0 | 0 | 1.00 | 1.00 |" in tab and "| off | 1 | 1.00 | 0% |" in tab, tab
-    assert not headless(None)
     assert parse_ids("5") == ["5"] and parse_ids("1-3,7") == ["1", "2", "3", "7"]
-    saved = {k: os.environ.pop(k) for k in ("SIDEQUEST_EXPERIMENT", "SIDEQUEST_ARM") if k in os.environ}  # test the split itself
+    saved = {k: os.environ.pop(k) for k in ("SIDEQUEST_EXPERIMENT", "SIDEQUEST_ARM", "CLAUDE_CODE_ENTRYPOINT") if k in os.environ}  # pure tests, no env
+    assert not headless(None)
     arms = [arm_for(f"s{n}") for n in range(200)]
     assert 70 < arms.count("on") < 130 and arm_for("s1") == arm_for("s1") and arm_for("") == "on"
     os.environ.update(saved)
