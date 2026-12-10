@@ -668,8 +668,10 @@ def hook_stop():
     if not session_edited(data.get("transcript_path")):
         return  # a session that changed nothing has nothing to triage; old items are announced at SessionStart
     mine_open = mine(items, sid)
-    if len(mine_open) >= 3 and not headless(data.get("transcript_path")):  # headless agents triaged alone into the vault
-        reason = f"{len(mine_open)} Side quests are parked. If the task is finished, triage them now (sidequest list, then triage --keep/--drop and the todo board). If not, ignore this and continue."
+    if len(mine_open) >= 3:
+        if headless(data.get("transcript_path")):
+            return  # nobody to triage with (headless agents used to triage alone into the vault)
+        reason = ""
     elif not any(i.get("session") == sid for i in items):
         reason = ("Before you stop (asked once per session): did this work turn up side-findings outside the task, such as a bug, "
                   "odd or stale code, a wrong assumption, an open question? Park each with sidequest add, or reply 'Side findings: none'.")
@@ -677,6 +679,9 @@ def hook_stop():
         return
     os.makedirs(os.path.dirname(flag), exist_ok=True)
     open(flag, "w").close()
+    if len(mine_open) >= 3:  # triage is the user's call at wrap-up: a note for them, not a blocked stop and an extra agent turn
+        print(json.dumps({"systemMessage": f"sidequest: {len(mine_open)} side quests parked in this session. Say 'triage' when you wrap up."}))
+        return
     print(json.dumps({"decision": "block", "reason": reason}))
 
 

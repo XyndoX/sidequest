@@ -41,6 +41,13 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: python3 bench/run.py run "bench/tasks/${{ matrix.task }}.json" --arms "${{ inputs.arms }}" --model "${{ inputs.model }}" --out out --timeout 1800
+      - name: Diagnostics (did the plugin hooks run?)
+        if: always()
+        run: |
+          echo "--- experiments.tsv (written by the SessionStart hook):"; cat ~/.claude/sculpt/experiments.tsv || echo "MISSING: SessionStart hook never ran"
+          echo "--- sidequest on PATH:"; ls -la ~/.local/bin/sidequest || true
+          echo "--- installed plugins:"; claude plugin list 2>&1 | head -20 || true
+          mkdir -p out/results/transcripts && cp -r ~/.claude/projects out/results/transcripts/ 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: "results-${{ matrix.task }}", path: out/results/, if-no-files-found: warn}
