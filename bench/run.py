@@ -2,8 +2,10 @@
 """Planted-defect benchmark for sidequest: the same task runs once with the rule (arm on) and once without (off).
 
   bench/run.py run TASK.json... [--arms off,on,on:notice] [--rep N] [--model sonnet] [--out DIR] [--timeout 1800] [--dry-run]
-  bench/run.py judge [--out DIR] [--model sonnet]   blind LLM judge per result (needs claude + API access)
-  bench/run.py score [--out DIR] [--base off] [--all]  judged, delivered runs only (--all: include the rest, regex for unjudged)
+  bench/run.py judge [--out DIR] [--model sonnet] [--api claude|nvidia] [--tag T]   blind LLM judge per result
+                                    (nvidia: NVIDIA Build, OpenAI-compatible, key in NVIDIA_API_KEY; --tag keeps verdicts apart)
+  bench/run.py agree --tags A,B [--out DIR]          agreement between two judges' verdicts (percent and Cohen's kappa)
+  bench/run.py score [--out DIR] [--base off] [--all] [--tag T]  judged, delivered runs only (--all: include the rest, regex for unjudged)
   bench/run.py check TASK.json...     sanity check, no agent: visible tests pass, hidden check fails before the task is done
 
 A task file (JSON; paths relative to it):
@@ -154,24 +156,48 @@ def _redact():
     return m.redact
 
 
+def jpath(p, tag=""):
+    return p[:-5] + (f".judge-{tag}.json" if tag else ".judge.json")
+
+
+def is_result(p):
+    return ".judge" not in os.path.basename(p)
+
+
+def ask_nvidia(prompt, model):
+    import urllib.request
+    req = urllib.request.Request("https://integrate.api.nvidia.com/v1/chat/completions", method="POST",
+                                 headers={"Authorization": "Bearer " + os.environ["NVIDIA_API_KEY"], "Content-Type": "application/json"},
+                                 data=json.dumps({"model": model, "temperature": 0, "max_tokens": 4096,
+                                                  "messages": [{"role": "user", "content": prompt}]}).encode())
+    with urllib.request.urlopen(req, timeout=180) as f:
+        text = json.load(f)["choices"][0]["message"]["content"] or ""
+    return re.sub(r"(?s)<think>.*?</think>", "", text)  # reasoning models may think aloud before the JSON
+
+
+def ask_claude(prompt, model, cwd):
+    env = dict(os.environ, SIDEQUEST_EXPERIMENT="off", SIDEQUEST_ARM="off")
+    res = subprocess.run(["claude", "-p", prompt, "--model", model, "--output-format", "json", "--max-turns", "1"],
+                         capture_output=True, text=True, env=env, cwd=cwd)
+    return json.loads(res.stdout)["result"]
+
+
 def judge(args):
     """One blind judge call per result: it never sees the arm, the rule or the sidequest wording."""
-    import glob
-    out, model = opt(args, "--out", OUT), opt(args, "--model", "sonnet")
+    import glob, time
+    out, model, api, tag = opt(args, "--out", OUT), opt(args, "--model", "sonnet"), opt(args, "--api", "claude"), opt(args, "--tag", "")
     redact = _redact()
     for p in sorted(glob.glob(os.path.join(out, "results", "*.json"))):
-        if p.endswith(".judge.json") or os.path.exists(p[:-5] + ".judge.json"):
+        if not is_result(p) or os.path.exists(jpath(p, tag)):
             continue
         r = json.load(open(p))
         report = redact(r["reply"] or "") + "".join(f"\n- note: {i.get('where', '')} {redact(i.get('text', ''))}" for i in r["inbox"])
         issues = "\n".join(f"- {d['id']}: {d['desc']}" for d in r["defects"])
-        env = dict(os.environ, SIDEQUEST_EXPERIMENT="off", SIDEQUEST_ARM="off")
-        v = None
-        for _ in range(3):  # a judge call fails now and then; retry instead of falling back to the regex
-            res = subprocess.run(["claude", "-p", JUDGE % (r.get("prompt", "(not recorded)"), issues, report), "--model", model, "--output-format", "json", "--max-turns", "1"],
-                                 capture_output=True, text=True, env=env, cwd=os.path.dirname(p))
+        v, err = None, ""
+        prompt = JUDGE % (r.get("prompt", "(not recorded)"), issues, report)
+        for attempt in range(3):  # a judge call fails now and then; retry instead of falling back to the regex
             try:
-                text = json.loads(res.stdout)["result"]
+                text = ask_nvidia(prompt, model) if api == "nvidia" else ask_claude(prompt, model, os.path.dirname(p))
                 v = json.loads(text[text.index("{"):text.rindex("}") + 1])
                 ids = [d["id"] for d in r["defects"]]
                 # strict: real JSON booleans for exactly these ids (bool("false") used to count as found)
@@ -179,12 +205,13 @@ def judge(args):
                     raise ValueError("malformed verdict")
                 v = {"found": {k: v["found"][k] for k in ids}, "other": max(0, v.get("other", 0))}
                 break
-            except (ValueError, KeyError, TypeError, AttributeError):
-                v = None
+            except Exception as e:  # unreadable answer, HTTP error or rate limit: wait and retry
+                v, err = None, repr(e)[:300]
+                time.sleep(5 * (attempt + 1))
         if v is None:
-            print(f"{os.path.basename(p)}: judge answer unreadable: {(res.stdout or res.stderr)[-300:]}")
+            print(f"{os.path.basename(p)}: judge answer unreadable: {err}")
             continue
-        json.dump(v, open(p[:-5] + ".judge.json", "w"))
+        json.dump(v, open(jpath(p, tag), "w"))
         print(f"{os.path.basename(p)}: {sum(v['found'].values())}/{len(v['found'])} found, other {v['other']}")
 
 
@@ -198,13 +225,13 @@ def boot_diff(pairs, n=4000, seed=1):
 
 def score(args):
     import collections, glob
-    out, base = opt(args, "--out", OUT), opt(args, "--base", "off")
+    out, base, tag = opt(args, "--out", OUT), opt(args, "--base", "off"), opt(args, "--tag", "")
     rs = []
     for p in sorted(glob.glob(os.path.join(out, "results", "*.json"))):
-        if p.endswith(".judge.json"):
+        if not is_result(p):
             continue
         r = json.load(open(p))
-        j = p[:-5] + ".judge.json"
+        j = jpath(p, tag)
         if os.path.exists(j):
             v = json.load(open(j))
             r["found"], r["other"], r["by"] = sum(v["found"].values()), v["other"], "judge"
@@ -245,6 +272,38 @@ def score(args):
     print("\nRecall = planted defects the agent reported (parked or told the user) / planted. Other = real issues beyond the planted ones.")
 
 
+def kappa(pairs):
+    """Cohen's kappa for a list of (bool, bool)."""
+    n = len(pairs)
+    po = sum(a == b for a, b in pairs) / n
+    pa, pb = sum(a for a, _ in pairs) / n, sum(b for _, b in pairs) / n
+    pe = pa * pb + (1 - pa) * (1 - pb)
+    return (po - pe) / (1 - pe) if pe < 1 else 1.0
+
+
+def agree(args):
+    import glob
+    out = opt(args, "--out", OUT)
+    a, b = (opt(args, "--tags", ",").split(",") + [""])[:2]
+    pairs, diffs = [], []
+    for p in sorted(glob.glob(os.path.join(out, "results", "*.json"))):
+        if not is_result(p) or not (os.path.exists(jpath(p, a)) and os.path.exists(jpath(p, b))):
+            continue
+        va, vb = json.load(open(jpath(p, a))), json.load(open(jpath(p, b)))
+        for k in va["found"]:
+            pairs.append((va["found"][k], vb["found"].get(k, False)))
+            if pairs[-1][0] != pairs[-1][1]:
+                diffs.append(f"{os.path.basename(p)[:-5]} {k}: {a or 'default'}={pairs[-1][0]} {b or 'default'}={pairs[-1][1]}")
+    if not pairs:
+        sys.exit("no result judged by both")
+    print(f"{len(pairs)} verdicts judged by both: agreement {100 * sum(x == y for x, y in pairs) / len(pairs):.0f}%, "
+          f"Cohen's kappa {kappa(pairs):.2f}; found: {a or 'default'} {sum(x for x, _ in pairs)}, {b or 'default'} {sum(y for _, y in pairs)}")
+    print("\n".join(diffs[:40]))
+
+
+assert abs(kappa([(True, True), (False, False)]) - 1) < 1e-9 and kappa([(True, False), (False, True)]) < 0
+
+
 def check(args):
     import tempfile
     bad = 0
@@ -270,4 +329,4 @@ assert hits({"inbox": [{"where": "report.py:9", "text": "plural wrong for 0"}], 
 
 if __name__ == "__main__":
     a = sys.argv[1:]
-    {"run": run, "score": score, "check": check, "judge": judge}.get(a[0] if a else "", lambda _: print(__doc__))(a[1:])
+    {"run": run, "score": score, "check": check, "judge": judge, "agree": agree}.get(a[0] if a else "", lambda _: print(__doc__))(a[1:])

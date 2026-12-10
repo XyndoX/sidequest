@@ -1,0 +1,35 @@
+# Re-judge an earlier bench run's results with another judge (default: NVIDIA Build, free) and compare with its verdicts.
+# Start: gh workflow run rejudge.yml -f run_id=<bench run id>
+name: rejudge
+on:
+  workflow_dispatch:
+    inputs:
+      run_id: {description: "bench run id whose all-results artifact to re-judge", required: true}
+      api: {description: "judge api: nvidia or claude", default: "nvidia"}
+      model: {description: "judge model", default: "thinkingmachines/inkling-2-small"}
+      tag: {description: "name for these verdicts", default: "nvidia"}
+permissions: {contents: read, actions: read}
+jobs:
+  rejudge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: all-results, path: out/results, run-id: "${{ inputs.run_id }}", github-token: "${{ github.token }}"}
+      - name: Judge
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          API: ${{ inputs.api }}
+          MODEL: ${{ inputs.model }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$API" = claude ]; then npm install -g @anthropic-ai/claude-code; fi
+          python3 bench/run.py judge --out out --api "$API" --model "$MODEL" --tag "$TAG"
+      - name: Score and agreement with the original judge
+        env: {TAG: "${{ inputs.tag }}"}
+        run: |
+          { echo '## Score with the new judge'; python3 bench/run.py score --out out --tag "$TAG";
+            echo; echo '## Agreement with the original judge'; echo '```'; python3 bench/run.py agree --out out --tags ",$TAG"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: {name: rejudged, path: out/results/}

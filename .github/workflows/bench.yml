@@ -9,7 +9,8 @@ on:
       arms: {description: "arms: off, on, on:rule-only, on:nudge-only, on:classic", default: "off,on"}
       reps: {description: "repeats per task", default: "1"}
       tasks: {description: "task ids, comma-separated (empty = all t*)", default: ""}
-      judge: {description: "judge model", default: "sonnet"}
+      judge_api: {description: "judge api: nvidia (free) or claude", default: "nvidia"}
+      judge: {description: "judge model", default: "thinkingmachines/inkling-2-small"}
 permissions: {contents: read}
 jobs:
   list:
@@ -73,10 +74,12 @@ jobs:
       - name: Blind judge
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           JUDGE: ${{ inputs.judge }}
+          JUDGE_API: ${{ inputs.judge_api }}
         run: |
-          npm install -g @anthropic-ai/claude-code
-          python3 bench/run.py judge --out out --model "$JUDGE"
+          if [ "$JUDGE_API" = claude ]; then npm install -g @anthropic-ai/claude-code; fi
+          python3 bench/run.py judge --out out --api "$JUDGE_API" --model "$JUDGE"
       - run: python3 bench/run.py score --out out | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with: {name: all-results, path: out/results/}
