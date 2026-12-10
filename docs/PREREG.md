@@ -46,6 +46,13 @@ so anyone can reproduce them; local runs are pilots.
   on 3/3 (all parked, correct file:line), tests ok in both, cost $0.35 vs $0.42, 4 vs 10 turns. The on run also triaged on its own
   (vault note, todo board) because the stop hook told it to; fixed in 0.5.1, so on-arm cost in this pilot is inflated.
 
+- 2026-12-10, GitHub Actions run 48649807870: **invalid**. The plugin hooks crashed in headless sessions (0.5.1 self-test bug), so
+  both arms ran without the rule. Fixed in 0.5.3.
+- 2026-12-10, GitHub Actions run 48651059167 (0.5.3, Sonnet, 16 tasks x 1 run per arm): tests passed 16/16 in both arms; cost
+  $0.69 (off) vs $0.82 (on), +19 %. Regex score: off 6/48, on 10/48. **Hand-checked: off 2/48 (4 regex hits only named a function),
+  on 8/48** (t13 was a false hit, t14 flagged the planted TODO but drew the wrong conclusion). On also parked 2 real findings that
+  were not planted. Lesson: regex matching is too loose to score with; score by a blind judge or by hand, and run several repeats.
+
 ## Known limits (state them in any write-up)
 
 - One user; mostly one project (Smithy).
