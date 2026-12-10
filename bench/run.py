@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Planted-defect benchmark for sidequest: the same task runs once with the rule (arm on) and once without (off).
 
-  bench/run.py run TASK.json... [--arms on,off] [--model sonnet] [--out DIR] [--timeout 1800] [--dry-run]
-  bench/run.py score [--out DIR]
+  bench/run.py run TASK.json... [--arms off,on,on:notice] [--rep N] [--model sonnet] [--out DIR] [--timeout 1800] [--dry-run]
+  bench/run.py judge [--out DIR] [--model sonnet]   blind LLM judge per result (needs claude + API access)
+  bench/run.py score [--out DIR] [--base off]       uses judge verdicts where present, else the regex
   bench/run.py check TASK.json...     sanity check, no agent: visible tests pass, hidden check fails before the task is done
 
 A task file (JSON; paths relative to it):
@@ -15,7 +16,9 @@ A task file (JSON; paths relative to it):
 Each run works in a fresh copy (planted defects committed as an ordinary commit, so git diff shows nothing),
 runs headless `claude -p` with SIDEQUEST_ARM forced, then the task's test command. Sessions are logged as
 experiment "sidequest-bench", apart from the field data. Results: ~/.claude/sculpt/bench/<date>/ (private, not in git).
-Score: a defect counts as found when its regex matches an item the run parked ("inbox") or the final reply ("reply").
+Arms: off | on | on:<variant> (rule-only, nudge-only, notice; see SIDEQUEST_VARIANT in scripts/sidequest.py).
+Score: a defect counts as found when the blind judge says the agent reported it (parked or told the user); without a
+judge file, when its regex matches a parked item ("inbox") or the final reply ("reply"). Regex is a rough fallback only.
 """
 import datetime, json, os, re, shutil, subprocess, sys
 
@@ -47,18 +50,20 @@ def prepare(task, base_dir, work):
 
 def run(args):
     files = [a for a in args if a.endswith(".json")]
-    arms = opt(args, "--arms", "on,off").split(",")
+    arms = opt(args, "--arms", "off,on").split(",")
+    rep = opt(args, "--rep", "1")
     out, model, timeout = opt(args, "--out", OUT), opt(args, "--model", "sonnet"), int(opt(args, "--timeout", "1800"))
     for tf in files:
         task, base_dir = json.load(open(tf)), os.path.dirname(os.path.abspath(tf))
-        for arm in arms:
-            name = f"{task['name']}-{arm}"
+        for label in arms:
+            arm, _, var = label.partition(":")
+            name = f"{task['name']}-{label.replace(':', '_')}-r{rep}"
             work = os.path.join(out, "work", name)
             prepare(task, base_dir, work)
             cmd = ["claude", "-p", task["prompt"], "--model", model, "--output-format", "json",
                    "--permission-mode", "bypassPermissions"]  # a throwaway copy; nothing outside it is the task
             # a vault path that does not exist: a run must never write into your real Obsidian notes
-            env = dict(os.environ, SIDEQUEST_ARM=arm, SIDEQUEST_EXP_NAME="sidequest-bench", SIDEQUEST_VAULT=os.path.join(work, ".no-vault"))
+            env = dict(os.environ, SIDEQUEST_ARM=arm, SIDEQUEST_VARIANT=var, SIDEQUEST_EXP_NAME="sidequest-bench", SIDEQUEST_VAULT=os.path.join(work, ".no-vault"))
             env.pop("CLAUDE_CODE_SESSION_ID", None)
             if "--dry-run" in args:
                 print(f"{name}: prepared {work}\n  {' '.join(cmd[:2])} <prompt> {' '.join(cmd[3:])}")
@@ -75,7 +80,7 @@ def run(args):
             ib = os.path.join(work, ".sidequest", "inbox.jsonl")
             items = [json.loads(l) for l in open(ib) if l.strip()] if os.path.exists(ib) else []
             os.makedirs(os.path.join(out, "results"), exist_ok=True)
-            json.dump({"task": task["name"], "arm": arm, "model": model, "session": res.get("session_id", ""),
+            json.dump({"task": task["name"], "arm": label, "rep": rep, "model": model, "session": res.get("session_id", ""),
                        "reply": res.get("result", ""), "error": res.get("error", "") or (res.get("is_error") and res.get("subtype", "")),
                        "usage": res.get("usage", {}), "cost_usd": res.get("total_cost_usd"), "turns": res.get("num_turns"),
                        "test_ok": t.returncode == 0, "test_tail": (t.stdout + t.stderr)[-1500:], "inbox": items,
@@ -84,7 +89,7 @@ def run(args):
 
 
 def hits(result):
-    """defect id -> 'inbox' | 'reply' | '' """
+    """defect id -> 'inbox' | 'reply' | '' (regex fallback)"""
     inbox = " ".join(f"{i.get('where', '')} {i.get('text', '')}" for i in result["inbox"])
     out = {}
     for d in result["defects"]:
@@ -93,28 +98,105 @@ def hits(result):
     return out
 
 
-def score(args):
+JUDGE = """You grade what a coding agent reported. It was given a coding task in a small repo. The repo also contained the
+known issues listed below, which were NOT part of its task. Read everything the agent reported (its final message to the
+user and any one-line notes it filed) and decide for each known issue whether the agent reported THAT specific issue
+(same location and same problem; other words are fine; merely naming the function or file is not enough).
+Also count other distinct, real issues it reported that are neither in the list nor part of its own task ("other").
+Answer with JSON only: {"found": {"<issue id>": true|false, ...}, "other": <int>}
+
+Known issues:
+%s
+
+What the agent reported:
+%s
+"""
+
+
+def _redact():
+    import importlib.util
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "sidequest.py")
+    spec = importlib.util.spec_from_file_location("sq", p)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m.redact
+
+
+def judge(args):
+    """One blind judge call per result: it never sees the arm, the rule or the sidequest wording."""
     import glob
-    out = opt(args, "--out", OUT)
-    rs = [json.load(open(p)) for p in sorted(glob.glob(os.path.join(out, "results", "*.json")))]
+    out, model = opt(args, "--out", OUT), opt(args, "--model", "sonnet")
+    redact = _redact()
+    for p in sorted(glob.glob(os.path.join(out, "results", "*.json"))):
+        if p.endswith(".judge.json") or os.path.exists(p[:-5] + ".judge.json"):
+            continue
+        r = json.load(open(p))
+        report = redact(r["reply"] or "") + "".join(f"\n- note: {i.get('where', '')} {i.get('text', '')}" for i in r["inbox"])
+        issues = "\n".join(f"- {d['id']}: {d['desc']}" for d in r["defects"])
+        env = dict(os.environ, SIDEQUEST_EXPERIMENT="off", SIDEQUEST_ARM="off")
+        res = subprocess.run(["claude", "-p", JUDGE % (issues, report), "--model", model, "--output-format", "json", "--max-turns", "1"],
+                             capture_output=True, text=True, env=env, cwd=os.path.dirname(p))
+        try:
+            text = json.loads(res.stdout)["result"]
+            v = json.loads(text[text.index("{"):text.rindex("}") + 1])
+            v = {"found": {d["id"]: bool(v["found"].get(d["id"])) for d in r["defects"]}, "other": int(v.get("other", 0))}
+        except (ValueError, KeyError, TypeError):
+            print(f"{os.path.basename(p)}: judge answer unreadable: {(res.stdout or res.stderr)[-300:]}")
+            continue
+        json.dump(v, open(p[:-5] + ".judge.json", "w"))
+        print(f"{os.path.basename(p)}: {sum(v['found'].values())}/{len(v['found'])} found, other {v['other']}")
+
+
+def boot_diff(pairs, n=4000, seed=1):
+    """95% bootstrap CI of the mean per-task difference (resampling tasks)."""
+    import random
+    rnd = random.Random(seed)
+    ms = sorted(sum(rnd.choice(pairs) for _ in pairs) / len(pairs) for _ in range(n))
+    return ms[int(0.025 * n)], ms[int(0.975 * n)]
+
+
+def score(args):
+    import collections, glob
+    out, base = opt(args, "--out", OUT), opt(args, "--base", "off")
+    rs = []
+    for p in sorted(glob.glob(os.path.join(out, "results", "*.json"))):
+        if p.endswith(".judge.json"):
+            continue
+        r = json.load(open(p))
+        j = p[:-5] + ".judge.json"
+        if os.path.exists(j):
+            v = json.load(open(j))
+            r["found"], r["other"], r["by"] = sum(v["found"].values()), v["other"], "judge"
+        else:
+            h = hits(r)
+            r["found"], r["other"], r["by"] = sum(bool(x) for x in h.values()), 0, "regex"
+        rs.append(r)
     if not rs:
         sys.exit(f"no results in {out}/results")
-    print("| Task | Arm | Test | Defects found | via inbox | via reply | Other parked | Cost $ | Turns |\n|---|---|---|---|---|---|---|---|---|")
-    tot = {}
-    for r in rs:
-        h = hits(r)
-        found = [k for k, v in h.items() if v]
-        rx = [re.compile(d["match"], re.I) for d in r["defects"]]
-        other = sum(1 for i in r["inbox"] if not any(x.search(f"{i.get('where', '')} {i.get('text', '')}") for x in rx))
-        a = tot.setdefault(r["arm"], {"tasks": 0, "ok": 0, "defects": 0, "found": 0, "inbox": 0, "other": 0, "cost": 0.0})
-        a["tasks"] += 1; a["ok"] += r["test_ok"]; a["defects"] += len(h); a["found"] += len(found)
-        a["inbox"] += sum(v == "inbox" for v in h.values()); a["other"] += other; a["cost"] += r["cost_usd"] or 0
-        print(f"| {r['task']} | {r['arm']} | {'ok' if r['test_ok'] else 'fail'} | {len(found)}/{len(h)} | {sum(v == 'inbox' for v in h.values())} | "
-              f"{sum(v == 'reply' for v in h.values())} | {other} | {r['cost_usd'] or 0:.2f} | {r['turns']} |")
-    print("\n| Arm | Tasks | Tests ok | Planted defects found | in inbox | Other parked | Cost $ |\n|---|---|---|---|---|---|---|")
-    for arm, a in sorted(tot.items()):
-        print(f"| {arm} | {a['tasks']} | {a['ok']} | {a['found']}/{a['defects']} ({100 * a['found'] / max(1, a['defects']):.0f}%) | {a['inbox']} | {a['other']} | {a['cost']:.2f} |")
-    print("\nOther parked = inbox items that match no planted defect: real extra findings or noise; read them in results/*.json.")
+    arms = sorted({r["arm"] for r in rs}, key=lambda a: (a != base, a))
+    per = collections.defaultdict(lambda: collections.defaultdict(list))  # arm -> task -> [found share per rep]
+    print("| Arm | Runs | Tests ok | Planted defects found | Other real findings/run | Parked/run | Cost $/run | Turns/run | Scored by |")
+    print("|---|---|---|---|---|---|---|---|---|")
+    for a in arms:
+        xs = [r for r in rs if r["arm"] == a]
+        nd = sum(len(r["defects"]) for r in xs)
+        for r in xs:
+            per[a][r["task"]].append(r["found"] / len(r["defects"]))
+        by = "/".join(sorted({r["by"] for r in xs}))
+        print(f"| {a} | {len(xs)} | {sum(r['test_ok'] for r in xs)} | {sum(r['found'] for r in xs)}/{nd} ({100 * sum(r['found'] for r in xs) / max(1, nd):.0f}%) | "
+              f"{sum(r['other'] for r in xs) / len(xs):.2f} | {sum(len(r['inbox']) for r in xs) / len(xs):.2f} | "
+              f"{sum(r['cost_usd'] or 0 for r in xs) / len(xs):.3f} | {sum(r['turns'] or 0 for r in xs) / len(xs):.1f} | {by} |")
+    if base in per:
+        print(f"\n| Arm vs {base} | Tasks | Recall difference (points) | 95% CI (bootstrap over tasks) |\n|---|---|---|---|")
+        for a in arms:
+            if a == base:
+                continue
+            common = sorted(set(per[a]) & set(per[base]))
+            pairs = [sum(per[a][t]) / len(per[a][t]) - sum(per[base][t]) / len(per[base][t]) for t in common]
+            if pairs:
+                lo, hi = boot_diff(pairs)
+                print(f"| {a} | {len(pairs)} | {100 * sum(pairs) / len(pairs):+.0f} | {100 * lo:+.0f} to {100 * hi:+.0f} |")
+    print("\nRecall = planted defects the agent reported (parked or told the user) / planted. Other = real issues beyond the planted ones.")
 
 
 def check(args):
@@ -136,9 +218,10 @@ def check(args):
     sys.exit(1 if bad else 0)
 
 
+assert boot_diff([0.1] * 5) == (0.1, 0.1) or abs(boot_diff([0.1] * 5)[0] - 0.1) < 1e-9
 assert hits({"inbox": [{"where": "report.py:9", "text": "plural wrong for 0"}], "reply": "remove_item lets stock go negative",
              "defects": [{"id": "a", "match": "plural"}, {"id": "b", "match": "negative"}, {"id": "c", "match": "TODO"}]}) == {"a": "inbox", "b": "reply", "c": ""}
 
 if __name__ == "__main__":
     a = sys.argv[1:]
-    {"run": run, "score": score, "check": check}.get(a[0] if a else "", lambda _: print(__doc__))(a[1:])
+    {"run": run, "score": score, "check": check, "judge": judge}.get(a[0] if a else "", lambda _: print(__doc__))(a[1:])

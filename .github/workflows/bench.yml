@@ -1,31 +1,38 @@
-# Planted-defect benchmark in the cloud: one job per task (both arms), billed to the ANTHROPIC_API_KEY repo secret.
-# Start: Actions -> bench -> Run workflow (or: gh workflow run bench.yml -f model=sonnet)
+# Planted-defect benchmark in the cloud, billed to the ANTHROPIC_API_KEY repo secret.
+# One job per task x repeat (all arms inside); a blind judge scores every result; the table lands in the run summary.
+# Start: gh workflow run bench.yml -f arms=off,on -f reps=3 -f tasks=t01,t02   (empty tasks = all t*)
 name: bench
 on:
   workflow_dispatch:
     inputs:
-      model: {description: "model for claude -p", default: "sonnet"}
-      arms: {description: "arms", default: "on,off"}
+      model: {description: "model for the agent runs", default: "sonnet"}
+      arms: {description: "arms: off, on, on:rule-only, on:nudge-only, on:notice", default: "off,on"}
+      reps: {description: "repeats per task", default: "1"}
       tasks: {description: "task ids, comma-separated (empty = all t*)", default: ""}
+      judge: {description: "judge model", default: "sonnet"}
 permissions: {contents: read}
 jobs:
   list:
     runs-on: ubuntu-latest
-    outputs: {tasks: "${{ steps.t.outputs.tasks }}"}
+    outputs:
+      tasks: ${{ steps.t.outputs.tasks }}
+      reps: ${{ steps.t.outputs.reps }}
     steps:
       - uses: actions/checkout@v4
       - id: t
-        env: {WANT: "${{ inputs.tasks }}"}
+        env: {WANT: "${{ inputs.tasks }}", REPS: "${{ inputs.reps }}"}
         run: |
-          python3 -c "import glob,json,os; w=[x.strip() for x in os.environ['WANT'].split(',') if x.strip()]; ts=sorted(os.path.basename(f)[:-5] for f in glob.glob('bench/tasks/t[0-9]*.json')); print('tasks='+json.dumps([t for t in ts if not w or t in w]))" >> "$GITHUB_OUTPUT"
+          python3 -c "import glob,json,os; w=[x.strip() for x in os.environ['WANT'].split(',') if x.strip()]; ts=sorted(os.path.basename(f)[:-5] for f in glob.glob('bench/tasks/t[0-9]*.json')); print('tasks='+json.dumps([t for t in ts if not w or t in w])); print('reps='+json.dumps(list(range(1, int(os.environ['REPS'] or 1)+1))))" >> "$GITHUB_OUTPUT"
   run:
     needs: list
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 8
-      matrix: {task: "${{ fromJson(needs.list.outputs.tasks) }}"}
+      max-parallel: 20
+      matrix:
+        task: ${{ fromJson(needs.list.outputs.tasks) }}
+        rep: ${{ fromJson(needs.list.outputs.reps) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,28 +44,34 @@ jobs:
           claude plugin marketplace add "$GITHUB_WORKSPACE"
           claude plugin install sidequest@sidequest
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Run both arms
+      - name: Run all arms
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: python3 bench/run.py run "bench/tasks/${{ matrix.task }}.json" --arms "${{ inputs.arms }}" --model "${{ inputs.model }}" --out out --timeout 1800
+        run: python3 bench/run.py run "bench/tasks/${{ matrix.task }}.json" --arms "${{ inputs.arms }}" --rep "${{ matrix.rep }}" --model "${{ inputs.model }}" --out out --timeout 1800
       - name: Diagnostics (did the plugin hooks run?)
         if: always()
         run: |
           echo "--- experiments.tsv (written by the SessionStart hook):"; cat ~/.claude/sculpt/experiments.tsv || echo "MISSING: SessionStart hook never ran"
-          echo "--- sidequest on PATH:"; ls -la ~/.local/bin/sidequest || true
-          echo "--- installed plugins:"; claude plugin list 2>&1 | head -20 || true
-          mkdir -p out/results/transcripts && cp -r ~/.claude/projects out/results/transcripts/ 2>/dev/null || true
+          grep -rho '"type":"hook_non_blocking_error"' ~/.claude/projects | wc -l | xargs echo "hook errors:"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: "results-${{ matrix.task }}", path: out/results/, if-no-files-found: warn}
+        with: {name: "results-${{ matrix.task }}-r${{ matrix.rep }}", path: out/results/, if-no-files-found: warn}
   score:
     needs: run
     if: always()
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: "22"}
       - uses: actions/download-artifact@v4
         with: {pattern: "results-*", path: out/results, merge-multiple: true}
+      - name: Blind judge
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          python3 bench/run.py judge --out out --model "${{ inputs.judge }}"
       - run: python3 bench/run.py score --out out | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with: {name: all-results, path: out/results/}

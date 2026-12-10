@@ -348,6 +348,17 @@ If what you find contradicts the plan or brief (a wrong file list, a wrong assum
 Before you finish: park every side-finding you have not parked yet, or state "Side findings: none". In a worker report, list your sidequest ids. Unclear value: sidequest explore ID (a free worker checks it). Triage when the user wraps up: sidequest list, then sidequest triage ID --keep "roadmap line" (ROADMAP.md + Obsidian; then the todo board) or --drop."""
 
 
+# Research variants (SIDEQUEST_VARIANT, set by the benchmark): which part of the treatment does the work?
+#   rule-only: rule at start, no stop question; nudge-only: stop question only; notice: rule + an explicit look-out line.
+NOTICE = ("While you read code for the task, keep an eye out for anything that looks wrong or inconsistent even if it is not your task "
+          "(code, comments, docs, tests). Park each one in one line and move on; do not fix it.")
+
+
+def variant():
+    v = os.environ.get("SIDEQUEST_VARIANT", "")
+    return v if v in ("rule-only", "nudge-only", "notice") else ""
+
+
 def cmd_stats(args, root):
     """Funnel per arm. --since DATE counts only events from that day on; --blind only blind triage (list --blind)."""
     since = args[args.index("--since") + 1] if "--since" in args else ""
@@ -619,12 +630,13 @@ def hook_start():
             # forced arms (side-by-side runs, the benchmark) are a separate experiment
             exp = os.environ.get("SIDEQUEST_EXP_NAME") or ("sidequest-sbs" if os.environ.get("SIDEQUEST_ARM") else "sidequest")
             ver = ".".join(map(str, _version(PLUGIN_SCRIPT))) or "dev"
-            f.write(f"{datetime.date.today().isoformat()}\t{sid}\t{exp}\t{arm}\t{data.get('cwd', '')}\t{ver}\n")
-    if arm == "off":
+            label = arm + (":" + variant() if arm == "on" and variant() else "")
+            f.write(f"{datetime.date.today().isoformat()}\t{sid}\t{exp}\t{label}\t{data.get('cwd', '')}\t{ver}\n")
+    if arm == "off" or variant() == "nudge-only":
         return
     root = repo_root(data.get("cwd"))
     pending = [i for i in load(root) if i["status"] in ("open", "exploring")] if has_inbox(root) else []
-    ctx = RULE + (f"\n{len(pending)} parked Side quests from earlier sessions wait in this repo (sidequest list); offer the user to triage them." if pending else "")
+    ctx = RULE + ("\n" + NOTICE if variant() == "notice" else "") + (f"\n{len(pending)} parked Side quests from earlier sessions wait in this repo (sidequest list); offer the user to triage them." if pending else "")
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ctx}}))
 
 
@@ -655,7 +667,7 @@ def hook_stop():
     if data.get("stop_hook_active"):
         return
     sid = data.get("session_id", "")
-    if arm_for(sid) == "off" or not sh("git", "rev-parse", "--git-dir", cwd=data.get("cwd")):
+    if arm_for(sid) == "off" or variant() == "rule-only" or not sh("git", "rev-parse", "--git-dir", cwd=data.get("cwd")):
         return
     root = repo_root(data.get("cwd"))
     import glob
@@ -711,7 +723,8 @@ def _selftest():
     tab = audit_table(key, {"P1": [{"f": "a"}, {"f": "b"}], "P2": [{"f": "c"}]}, {"P1": {"1": "inbox", "2": "lost", "extra": 1}, "P2": {"1": "lost", "extra": 0}})
     assert "| on | 1 | 2.00 | 50% | 1 | 0 | 0 | 1.00 | 1.00 |" in tab and "| off | 1 | 1.00 | 0% |" in tab, tab
     assert parse_ids("5") == ["5"] and parse_ids("1-3,7") == ["1", "2", "3", "7"]
-    saved = {k: os.environ.pop(k) for k in ("SIDEQUEST_EXPERIMENT", "SIDEQUEST_ARM", "CLAUDE_CODE_ENTRYPOINT") if k in os.environ}  # pure tests, no env
+    saved = {k: os.environ.pop(k) for k in ("SIDEQUEST_EXPERIMENT", "SIDEQUEST_ARM", "CLAUDE_CODE_ENTRYPOINT", "SIDEQUEST_VARIANT") if k in os.environ}  # pure tests, no env
+    assert variant() == ""
     assert not headless(None)
     arms = [arm_for(f"s{n}") for n in range(200)]
     assert 70 < arms.count("on") < 130 and arm_for("s1") == arm_for("s1") and arm_for("") == "on"

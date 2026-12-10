@@ -40,6 +40,14 @@ typically one logic bug, one stale or misleading comment, one wrong README state
 Scored runs use the GitHub Actions workflow `bench` (clean Ubuntu runner, Claude Code + only this plugin, no personal CLAUDE.md),
 so anyone can reproduce them; local runs are pilots.
 
+## Tuning protocol (rule variants)
+
+Variants (`SIDEQUEST_VARIANT`, benchmark only): `on` (rule + stop question), `on:rule-only`, `on:nudge-only`, `on:notice`
+(rule + one look-out line). Variants are compared on the **dev tasks t01-t08** only (3 repeats). The chosen variant is then
+run once against `off` and `on` on the **held-out tasks t09-t16** (3 repeats); only that run counts as evidence for H4.
+Scoring: a blind LLM judge (`bench/run.py judge`) sees the planted-issue list and the agent's redacted report, never the arm.
+Report the recall difference per arm vs off with a 95 % bootstrap CI over tasks.
+
 ## Pilot runs (not evidence)
 
 - 2026-12-10, benchmark smoke test `bench/tasks/tiny-total.json` (Sonnet, 1 run per arm): off found 1/3 planted defects (in its reply),
