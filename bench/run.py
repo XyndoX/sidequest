@@ -16,7 +16,7 @@ A task file (JSON; paths relative to it):
 Each run works in a fresh copy (planted defects committed as an ordinary commit, so git diff shows nothing),
 runs headless `claude -p` with SIDEQUEST_ARM forced, then the task's test command. Sessions are logged as
 experiment "sidequest-bench", apart from the field data. Results: ~/.claude/sculpt/bench/<date>/ (private, not in git).
-Arms: off | on | on:<variant> (rule-only, nudge-only, notice; see SIDEQUEST_VARIANT in scripts/sidequest.py).
+Arms: off | on | on:<variant> (rule-only, nudge-only, classic; see SIDEQUEST_VARIANT in scripts/sidequest.py).
 Score: a defect counts as found when the blind judge says the agent reported it (parked or told the user); without a
 judge file, when its regex matches a parked item ("inbox") or the final reply ("reply"). Regex is a rough fallback only.
 """

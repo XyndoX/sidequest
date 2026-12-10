@@ -4,7 +4,7 @@
 
 While fixing bug A, an agent spots bug B, a stale cache, a wrong assumption in the brief. Then one of two things happens: the task balloons, or B vanishes into the agent's thinking where nobody ever sees it again. sidequest gives the agent a third option: park B as a work item in one command and get back to A.
 
-A [Claude Code](https://claude.com/claude-code) plugin: one Python file, no dependencies, about 250 tokens of rule per session.
+A [Claude Code](https://claude.com/claude-code) plugin: one Python file, no dependencies, about 300 tokens of rule per session.
 
 ## How it works
 
@@ -37,6 +37,11 @@ Rules for agents are easy to add and hard to judge, so sidequest measures itself
 - `bench/run.py` is a controlled benchmark: the same task with planted side defects runs once per arm (`claude -p`, forced arm, logged as experiment `sidequest-bench`) and scores planted defects found, tests passing and cost. `bench/tasks/t01-t16` are 16 tasks (12 TypeScript, 4 Python) cut from real projects and anonymised, each with a hidden acceptance test and 3 planted side defects (a logic bug, a stale comment, a wrong doc line). `bench/run.py check bench/tasks/*.json` verifies them without running an agent.
 
 The analysis plan, hypotheses and thresholds are in [docs/PREREG.md](docs/PREREG.md).
+
+**First benchmark results** (Sonnet, 16 tasks, 3 repeats, blind judge; details in PREREG): without sidequest the agent reported
+3 % of the planted side defects. With it, 12-22 %, and the task itself never suffered (every hidden test passed). The stop
+question does most of the work; the rule alone does least. Since 0.6.0 the rule includes one look-out line, which won on
+the dev tasks and held on held-out tasks (+15 points vs off, 95 % CI +4 to +28) at about +13 % cost per session.
 
 Once you have decided, set `SIDEQUEST_EXPERIMENT=off` to load the rule in every session.
 

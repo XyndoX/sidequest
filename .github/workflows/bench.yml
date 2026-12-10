@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       model: {description: "model for the agent runs", default: "sonnet"}
-      arms: {description: "arms: off, on, on:rule-only, on:nudge-only, on:notice", default: "off,on"}
+      arms: {description: "arms: off, on, on:rule-only, on:nudge-only, on:classic", default: "off,on"}
       reps: {description: "repeats per task", default: "1"}
       tasks: {description: "task ids, comma-separated (empty = all t*)", default: ""}
       judge: {description: "judge model", default: "sonnet"}

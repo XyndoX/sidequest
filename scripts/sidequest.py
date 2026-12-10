@@ -352,14 +352,15 @@ Before you finish: park every side-finding you have not parked yet, or state "Si
 
 
 # Research variants (SIDEQUEST_VARIANT, set by the benchmark): which part of the treatment does the work?
-#   rule-only: rule at start, no stop question; nudge-only: stop question only; notice: rule + an explicit look-out line.
+#   rule-only: rule at start, no stop question; nudge-only: stop question only; classic: the 0.5 rule without the look-out line.
+# The look-out line (NOTICE) is part of the default since 0.6.0: it won the dev run and held on held-out tasks (docs/PREREG.md).
 NOTICE = ("While you read code for the task, keep an eye out for anything that looks wrong or inconsistent even if it is not your task "
           "(code, comments, docs, tests). Park each one in one line and move on; do not fix it.")
 
 
 def variant():
     v = os.environ.get("SIDEQUEST_VARIANT", "")
-    return v if v in ("rule-only", "nudge-only", "notice") else ""
+    return v if v in ("rule-only", "nudge-only", "classic") else ""
 
 
 def cmd_stats(args, root):
@@ -639,7 +640,7 @@ def hook_start():
         return
     root = repo_root(data.get("cwd"))
     pending = [i for i in load(root) if i["status"] in ("open", "exploring")] if has_inbox(root) else []
-    ctx = RULE + ("\n" + NOTICE if variant() == "notice" else "") + (f"\n{len(pending)} parked Side quests from earlier sessions wait in this repo (sidequest list); offer the user to triage them." if pending else "")
+    ctx = RULE + ("" if variant() == "classic" else "\n" + NOTICE) + (f"\n{len(pending)} parked Side quests from earlier sessions wait in this repo (sidequest list); offer the user to triage them." if pending else "")
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ctx}}))
 
 
@@ -743,7 +744,7 @@ if __name__ == "__main__":
     elif cmd == "hook-stop":
         hook_stop()
     elif cmd == "rule":
-        print(RULE)
+        print(RULE + "\n" + NOTICE)
     elif cmd in ("add", "list", "explore", "triage", "stats", "harvest", "audit"):
         {"add": cmd_add, "list": cmd_list, "explore": cmd_explore, "triage": cmd_triage, "stats": cmd_stats, "harvest": cmd_harvest,
          "audit": cmd_audit}[cmd](argv[1:], repo_root())

@@ -63,6 +63,20 @@ alone is weakest, and `notice` is best at modest cost. Judge verdicts: 10/10 cor
 Chosen for the held-out run: **on:notice**, against off and on. Found by the benchmark: `sidequest add --help` parked "--help"
 as an item (fixed in 0.5.5, before the held-out run).
 
+### Held-out run (t09-t16, 3 reps, run 48654389632, plugin 0.5.5)
+
+| Arm | Recall | vs off (95 % CI) | Other real findings/run | Cost $/run | Turns |
+|---|---|---|---|---|---|
+| off | 2/72 (3 %) | | 0.00 | 0.046 | 4.4 |
+| on | 9/72 (12 %) | +10 (+0 to +21) | 0.38 | 0.055 | 6.1 |
+| on:notice | 13/72 (18 %) | +15 (+4 to +28) | 0.08 | 0.052 | 5.3 |
+
+Tests passed in all 72 runs. `notice` met the criterion and became the default rule in 0.6.0 (old rule = variant `classic`).
+Caveat, checked by hand: `on` reported more real issues beyond the planted ones (task follow-ups such as unvalidated inputs
+or a caller that does not use the new option); counting all real findings, `on` (18 in 24 runs) and `notice` (15) are close.
+So the look-out line mostly shifts attention toward inconsistencies. Next: a variant that asks for both, tested on new
+held-out tasks t17-t24 (t09-t16 are now used).
+
 ## Pilot runs (not evidence)
 
 - 2026-12-10, benchmark smoke test `bench/tasks/tiny-total.json` (Sonnet, 1 run per arm): off found 1/3 planted defects (in its reply),
