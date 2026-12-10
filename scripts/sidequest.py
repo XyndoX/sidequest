@@ -628,13 +628,21 @@ def hook_start():
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ctx}}))
 
 
+def _transcript_text(transcript):
+    try:
+        return open(transcript, errors="replace").read()
+    except (OSError, TypeError):
+        return ""
+
+
 def session_edited(transcript):
     """Did this session change files? (edit tools, REPL edit/write calls or a commit in its transcript)"""
-    try:
-        txt = open(transcript, errors="replace").read()
-    except (OSError, TypeError):
-        return False
-    return bool(re.search(r'"name":\s*"(?:Edit|Write|MultiEdit|NotebookEdit)"|await (?:edit|write)\(|git commit', txt))
+    return bool(re.search(r'"name":\s*"(?:Edit|Write|MultiEdit|NotebookEdit)"|await (?:edit|write)\(|git commit', _transcript_text(transcript)))
+
+
+def headless(transcript):
+    """claude -p and apps on the Agent SDK (Smithy): nobody is there to triage with."""
+    return os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli" or bool(re.search(r'"entrypoint":\s*"sdk-cli"', _transcript_text(transcript)))
 
 
 def mine(items, sid):
@@ -660,7 +668,7 @@ def hook_stop():
     if not session_edited(data.get("transcript_path")):
         return  # a session that changed nothing has nothing to triage; old items are announced at SessionStart
     mine_open = mine(items, sid)
-    if len(mine_open) >= 3:
+    if len(mine_open) >= 3 and not headless(data.get("transcript_path")):  # headless agents triaged alone into the vault
         reason = f"{len(mine_open)} Side quests are parked. If the task is finished, triage them now (sidequest list, then triage --keep/--drop and the todo board). If not, ignore this and continue."
     elif not any(i.get("session") == sid for i in items):
         reason = ("Before you stop (asked once per session): did this work turn up side-findings outside the task, such as a bug, "
@@ -697,6 +705,7 @@ def _selftest():
     key = {"P1": {"arm": "on"}, "P2": {"arm": "off"}}
     tab = audit_table(key, {"P1": [{"f": "a"}, {"f": "b"}], "P2": [{"f": "c"}]}, {"P1": {"1": "inbox", "2": "lost", "extra": 1}, "P2": {"1": "lost", "extra": 0}})
     assert "| on | 1 | 2.00 | 50% | 1 | 0 | 0 | 1.00 | 1.00 |" in tab and "| off | 1 | 1.00 | 0% |" in tab, tab
+    assert not headless(None)
     assert parse_ids("5") == ["5"] and parse_ids("1-3,7") == ["1", "2", "3", "7"]
     saved = {k: os.environ.pop(k) for k in ("SIDEQUEST_EXPERIMENT", "SIDEQUEST_ARM") if k in os.environ}  # test the split itself
     arms = [arm_for(f"s{n}") for n in range(200)]

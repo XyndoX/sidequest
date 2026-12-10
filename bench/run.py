@@ -55,7 +55,8 @@ def run(args):
             prepare(task, base_dir, work)
             cmd = ["claude", "-p", task["prompt"], "--model", model, "--output-format", "json",
                    "--permission-mode", "bypassPermissions"]  # a throwaway copy; nothing outside it is the task
-            env = dict(os.environ, SIDEQUEST_ARM=arm, SIDEQUEST_EXP_NAME="sidequest-bench")
+            # a vault path that does not exist: a run must never write into your real Obsidian notes
+            env = dict(os.environ, SIDEQUEST_ARM=arm, SIDEQUEST_EXP_NAME="sidequest-bench", SIDEQUEST_VAULT=os.path.join(work, ".no-vault"))
             env.pop("CLAUDE_CODE_SESSION_ID", None)
             if "--dry-run" in args:
                 print(f"{name}: prepared {work}\n  {' '.join(cmd[:2])} <prompt> {' '.join(cmd[3:])}")

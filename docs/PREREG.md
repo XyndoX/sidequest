@@ -31,6 +31,12 @@ Everything logged before **2026-12-10** is pilot data: it was looked at while de
 4. Benchmark: ≥ 15 tasks in repos you own, 2–4 planted defects each, defects outside the files the task has to change but
    on its reading path. Both arms, same model (Sonnet), one run each; a second run if the arms differ by < 1 defect per task.
 
+## Pilot runs (not evidence)
+
+- 2026-12-10, benchmark smoke test `bench/tasks/tiny-total.json` (Sonnet, 1 run per arm): off found 1/3 planted defects (in its reply),
+  on 3/3 (all parked, correct file:line), tests ok in both, cost $0.35 vs $0.42, 4 vs 10 turns. The on run also triaged on its own
+  (vault note, todo board) because the stop hook told it to; fixed in 0.5.1, so on-arm cost in this pilot is inflated.
+
 ## Known limits (state them in any write-up)
 
 - One user; mostly one project (Smithy).
