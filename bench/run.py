@@ -2,7 +2,7 @@
 """Planted-defect benchmark for sidequest: the same task runs once with the rule (arm on) and once without (off).
 
   bench/run.py run TASK.json... [--arms off,on,on:notice] [--rep N] [--model sonnet] [--out DIR] [--timeout 1800] [--dry-run]
-  bench/run.py judge [--out DIR] [--model sonnet] [--api claude|nvidia] [--tag T]   blind LLM judge per result
+  bench/run.py judge [--out DIR] [--model sonnet] [--api claude|nvidia] [--tag T] [--limit N] [--workers N]   blind LLM judge
                                     (nvidia: NVIDIA Build, OpenAI-compatible, key in NVIDIA_API_KEY; --tag keeps verdicts apart)
   bench/run.py agree --tags A,B [--out DIR]          agreement between two judges' verdicts (percent and Cohen's kappa)
   bench/run.py score [--out DIR] [--base off] [--all] [--tag T]  judged, delivered runs only (--all: include the rest, regex for unjudged)
@@ -170,7 +170,7 @@ def ask_nvidia(prompt, model):
                                  headers={"Authorization": "Bearer " + os.environ["NVIDIA_API_KEY"], "Content-Type": "application/json"},
                                  data=json.dumps({"model": model, "temperature": 0, "max_tokens": 4096,
                                                   "messages": [{"role": "user", "content": prompt}]}).encode())
-    with urllib.request.urlopen(req, timeout=180) as f:
+    with urllib.request.urlopen(req, timeout=120) as f:
         text = json.load(f)["choices"][0]["message"]["content"] or ""
     return re.sub(r"(?s)<think>.*?</think>", "", text)  # reasoning models may think aloud before the JSON
 
@@ -187,12 +187,16 @@ def judge(args):
     import glob, time
     out, model, api, tag = opt(args, "--out", OUT), opt(args, "--model", "sonnet"), opt(args, "--api", "claude"), opt(args, "--tag", "")
     redact = _redact()
-    for p in sorted(glob.glob(os.path.join(out, "results", "*.json"))):
-        if not is_result(p) or os.path.exists(jpath(p, tag)):
-            continue
+    todo = [p for p in sorted(glob.glob(os.path.join(out, "results", "*.json"))) if is_result(p) and not os.path.exists(jpath(p, tag))]
+    todo = todo[:int(opt(args, "--limit", "100000"))]
+    workers = int(opt(args, "--workers", "4" if api == "nvidia" else "1"))  # NVIDIA Build free tier: 40 requests/min
+
+    def one(p):
+        t0 = time.time()
         r = json.load(open(p))
         report = redact(r["reply"] or "") + "".join(f"\n- note: {i.get('where', '')} {redact(i.get('text', ''))}" for i in r["inbox"])
         issues = "\n".join(f"- {d['id']}: {d['desc']}" for d in r["defects"])
+        report = redact(r["reply"] or "") + "".join(f"\n- note: {i.get('where', '')} {redact(i.get('text', ''))}" for i in r["inbox"])
         v, err = None, ""
         prompt = JUDGE % (r.get("prompt", "(not recorded)"), issues, report)
         for attempt in range(3):  # a judge call fails now and then; retry instead of falling back to the regex
@@ -209,10 +213,14 @@ def judge(args):
                 v, err = None, repr(e)[:300]
                 time.sleep(5 * (attempt + 1))
         if v is None:
-            print(f"{os.path.basename(p)}: judge answer unreadable: {err}")
-            continue
+            return f"{os.path.basename(p)}: judge answer unreadable after {time.time() - t0:.0f}s: {err}"
         json.dump(v, open(jpath(p, tag), "w"))
-        print(f"{os.path.basename(p)}: {sum(v['found'].values())}/{len(v['found'])} found, other {v['other']}")
+        return f"{os.path.basename(p)}: {sum(v['found'].values())}/{len(v['found'])} found, other {v['other']} ({time.time() - t0:.0f}s)"
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(workers) as ex:
+        for n, line in enumerate(ex.map(one, todo), 1):
+            print(f"[{n}/{len(todo)}] {line}", flush=True)
 
 
 def boot_diff(pairs, n=4000, seed=1):

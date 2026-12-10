@@ -8,10 +8,12 @@ on:
       api: {description: "judge api: nvidia or claude", default: "nvidia"}
       model: {description: "judge model", default: "thinkingmachines/inkling-2-small"}
       tag: {description: "name for these verdicts", default: "nvidia"}
+      limit: {description: "judge at most this many results (empty = all)", default: ""}
 permissions: {contents: read, actions: read}
 jobs:
   rejudge:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -23,9 +25,10 @@ jobs:
           API: ${{ inputs.api }}
           MODEL: ${{ inputs.model }}
           TAG: ${{ inputs.tag }}
+          LIMIT: ${{ inputs.limit }}
         run: |
           if [ "$API" = claude ]; then npm install -g @anthropic-ai/claude-code; fi
-          python3 bench/run.py judge --out out --api "$API" --model "$MODEL" --tag "$TAG"
+          python3 bench/run.py judge --out out --api "$API" --model "$MODEL" --tag "$TAG" --limit "${LIMIT:-100000}"
       - name: Score and agreement with the original judge
         env: {TAG: "${{ inputs.tag }}"}
         run: |
