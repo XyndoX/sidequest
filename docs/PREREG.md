@@ -94,6 +94,19 @@ held-out tasks t17-t24 (t09-t16 are now used).
   on 8/48** (t13 was a false hit, t14 flagged the planted TODO but drew the wrong conclusion). On also parked 2 real findings that
   were not planted. Lesson: regex matching is too loose to score with; score by a blind judge or by hand, and run several repeats.
 
+### Opus round (all 16 tasks, 2 reps, run 48662204485, plugin 0.6.1, agent Opus, judge Sonnet) - exploratory
+
+| Arm | Recall | vs off (95 % CI) | Other reported/run | Parked/run | Cost $/run | Turns |
+|---|---|---|---|---|---|---|
+| off | 21/96 (22 %) | | 0.03 | 0.00 | 0.102 | 3.7 |
+| on (0.6 rule with look-out line) | 59/96 (61 %) | +40 (+23 to +57) | 0.72 | 2.59 | 0.122 | 4.8 |
+| on:classic (0.5 rule) | 35/96 (36 %) | +15 (+4 to +26) | 0.50 | 1.62 | 0.119 | 4.8 |
+
+Tests passed in all 96 runs; every run had its treatment delivered and none touched the answers. 8 random "found" verdicts
+of the on arm checked by hand: all correct. Opus notices far more than Sonnet even without the rule (22 % vs 3 %), and the
+look-out line works much better on Opus (+40) than on Sonnet (+15), at +20 % cost. All 16 tasks were seen before (t01-t08
+used for tuning), so this is exploratory; the confirmatory run on new tasks t17+ should include both models.
+
 ## Codex review (2026-12-10) and fixes in 0.6.1
 
 An independent GPT-5.5 review found, among others: workflow inputs spliced into shell; no check that the treatment was

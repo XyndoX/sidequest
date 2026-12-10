@@ -43,7 +43,8 @@ The analysis plan, hypotheses and thresholds are in [docs/PREREG.md](docs/PREREG
 question does most of the work; the rule alone does least. Since 0.6.0 the rule includes one look-out line, which won on
 the dev tasks and held on a second task set (+15 points vs off, 95 % CI +4 to +28) at about +13 % cost per session.
 That is short of the pre-registered bar (+30 points over 15+ tasks), and the second set had been seen in a pilot, so it is
-exploratory, not confirmed.
+exploratory, not confirmed. With **Opus** as the agent the effect is much larger: 22 % of planted defects reported without
+sidequest, 61 % with it (+40 points, 95 % CI +23 to +57, all 16 tasks, 2 repeats), tests passing in all runs, +20 % cost.
 
 Once you have decided, set `SIDEQUEST_EXPERIMENT=off` to load the rule in every session.
 
