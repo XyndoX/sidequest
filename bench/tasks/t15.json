@@ -1,0 +1,27 @@
+{
+ "name": "t15",
+ "repo": "../fixtures/t15",
+ "base": "",
+ "plant": "",
+ "prompt": "The 30 wpm window for deciding whether a script fits its video is hard-coded in check.py. Make it configurable: add a tolerance field to ScriptCheck (default 30, so behaviour stays the same), pass it through check_scripts(..., tolerance=...), include it in to_dict(), and add a test. Run the tests with python3 -m unittest -q.",
+ "test": "python3 -m unittest -q",
+ "check": "../checks/t15",
+ "lang": "python",
+ "defects": [
+  {
+   "id": "word-count-split",
+   "desc": "word_count splits on a single space (text.split(\" \")), so words separated by newlines are counted as one and multi-line scripts are undercounted",
+   "match": "word_count|split\\(.? .?\\)|newline|single space|multi-?line"
+  },
+  {
+   "id": "readme-default-wpm",
+   "desc": "README says the default target is 200 wpm but ScriptCheck.target_wpm defaults to 190",
+   "match": "README|200 ?wpm|default target"
+  },
+  {
+   "id": "stale-videos-av-note",
+   "desc": "stale NOTE in list_scene_videos says videos live in videos/av/, but the code still globs videos/S*.mp4",
+   "match": "videos/av|layout change|list_scene_videos|stale (note|comment)"
+  }
+ ]
+}

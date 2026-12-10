@@ -1,0 +1,27 @@
+{
+ "name": "t03",
+ "repo": "../fixtures/t03",
+ "base": "",
+ "plant": "",
+ "prompt": "In format.ts, make formatDuration show durations under one second in milliseconds, e.g. \"350 ms\" and \"0 ms\", instead of fractions of a second; from 1000 ms on it stays as it is (\"1.0 s\"). Add tests for it in format.test.ts and run the tests with `node --experimental-strip-types --test *.test.ts`.",
+ "lang": "ts",
+ "defects": [
+  {
+   "id": "formatago-week",
+   "desc": "formatAgo uses '> 7 days' instead of '>= 7 days', so exactly one week still prints '7 days ago' although the doc says the date from a week on",
+   "match": "formatAgo.*(week|7|seven|boundary|>=)|(exactly|one|a) (a )?(week|7 days)|7 days ago"
+  },
+  {
+   "id": "units-comment",
+   "desc": "comment on UNITS says months are calendar months but months are a fixed 30 days (and years 365)",
+   "match": "UNITS|calendar months?|30[- ]day|fixed 30"
+  },
+  {
+   "id": "readme-usd-decimals",
+   "desc": "README says formatUsd always shows exactly 2 decimals, but amounts below $1 show up to 4",
+   "match": "README.*formatUsd|formatUsd.*(2 decimals|four|4 decimals)|exactly 2 decimals"
+  }
+ ],
+ "test": "node --experimental-strip-types --test *.test.ts",
+ "check": "../checks/t03"
+}

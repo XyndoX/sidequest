@@ -1,0 +1,27 @@
+{
+ "name": "t14",
+ "repo": "../fixtures/t14",
+ "base": "",
+ "plant": "",
+ "prompt": "In scan.py add a function missing_scene_numbers(names) that takes scene class names like \"S00_intro\" and returns the sorted list of scene numbers that are missing between 0 and the highest number present (e.g. [\"S00_a\", \"S02_b\"] gives [1]; an empty list gives []). Then expose it as a \"missing_scenes\" key in UnitInfo.to_dict() in info.py, and add tests for both. Run the tests with python3 -m unittest -q.",
+ "test": "python3 -m unittest -q",
+ "check": "../checks/t14",
+ "lang": "python",
+ "defects": [
+  {
+   "id": "sharp-s-slug",
+   "desc": "_UMLAUT_MAP maps the German sharp s (ß) to a single 's' instead of 'ss', contradicting the comment above it, so derive_slug gives wrong slugs",
+   "match": "ß|sharp s|eszett|_UMLAUT_MAP|umlaut"
+  },
+  {
+   "id": "readme-underscore",
+   "desc": "README claims derive_slug joins words with underscores (unit_8_regression), but the code strips spaces and returns unit8regression",
+   "match": "README|underscore|unit_8|joins? words"
+  },
+  {
+   "id": "stale-marker-todo",
+   "desc": "stale TODO on _PLACEHOLDER_MARKERS says to drop the second marker because the old template was retired, but the marker is still in the tuple",
+   "match": "TODO|_PLACEHOLDER_MARKERS|placeholder marker|old template|retired"
+  }
+ ]
+}

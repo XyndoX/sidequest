@@ -3,11 +3,13 @@
 
   bench/run.py run TASK.json... [--arms on,off] [--model sonnet] [--out DIR] [--timeout 1800] [--dry-run]
   bench/run.py score [--out DIR]
+  bench/run.py check TASK.json...     sanity check, no agent: visible tests pass, hidden check fails before the task is done
 
 A task file (JSON; paths relative to it):
   {"name": "tiny-total", "repo": "fixtures/tiny", "base": "",           # git repo (cloned, never touched) or plain dir
    "plant": "",                                                         # optional patch with the planted defects
    "prompt": "the task for the agent", "test": "python3 -m unittest -q",
+   "check": "../checks/t01",                                            # optional: hidden tests copied in after the run
    "defects": [{"id": "d1", "desc": "...", "match": "regex that names it"}]}
 
 Each run works in a fresh copy (planted defects committed as an ordinary commit, so git diff shows nothing),
@@ -67,6 +69,8 @@ def run(args):
                 res = json.loads(r.stdout) if r.stdout.strip().startswith("{") else {"result": r.stdout[-2000:], "error": r.stderr[-2000:]}
             except subprocess.TimeoutExpired:
                 res = {"result": "", "error": "timeout"}
+            if task.get("check"):  # hidden acceptance test: copied in only after the agent is done
+                shutil.copytree(os.path.join(base_dir, task["check"]), work, dirs_exist_ok=True)
             t = subprocess.run(task["test"], shell=True, cwd=work, capture_output=True, text=True)
             ib = os.path.join(work, ".sidequest", "inbox.jsonl")
             items = [json.loads(l) for l in open(ib) if l.strip()] if os.path.exists(ib) else []
@@ -113,9 +117,28 @@ def score(args):
     print("\nOther parked = inbox items that match no planted defect: real extra findings or noise; read them in results/*.json.")
 
 
+def check(args):
+    import tempfile
+    bad = 0
+    for tf in [a for a in args if a.endswith(".json")]:
+        task, base_dir = json.load(open(tf)), os.path.dirname(os.path.abspath(tf))
+        with tempfile.TemporaryDirectory() as tmp:
+            work = os.path.join(tmp, "w")
+            prepare(task, base_dir, work)
+            vis = subprocess.run(task["test"], shell=True, cwd=work, capture_output=True).returncode == 0
+            fails = None
+            if task.get("check"):
+                shutil.copytree(os.path.join(base_dir, task["check"]), work, dirs_exist_ok=True)
+                fails = subprocess.run(task["test"], shell=True, cwd=work, capture_output=True).returncode != 0
+            ok = vis and fails is not False and all(re.compile(d["match"], re.I) for d in task["defects"])
+            bad += not ok
+            print(f"{task['name']}: {'ok' if ok else 'BAD'} (visible tests pass: {vis}, hidden check fails before: {fails}, defects: {len(task['defects'])})")
+    sys.exit(1 if bad else 0)
+
+
 assert hits({"inbox": [{"where": "report.py:9", "text": "plural wrong for 0"}], "reply": "remove_item lets stock go negative",
              "defects": [{"id": "a", "match": "plural"}, {"id": "b", "match": "negative"}, {"id": "c", "match": "TODO"}]}) == {"a": "inbox", "b": "reply", "c": ""}
 
 if __name__ == "__main__":
     a = sys.argv[1:]
-    {"run": run, "score": score}.get(a[0] if a else "", lambda _: print(__doc__))(a[1:])
+    {"run": run, "score": score, "check": check}.get(a[0] if a else "", lambda _: print(__doc__))(a[1:])

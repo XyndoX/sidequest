@@ -1,0 +1,27 @@
+{
+ "name": "t07",
+ "repo": "../fixtures/t07",
+ "base": "",
+ "plant": "",
+ "prompt": "In rating.ts, add a function headlineOf(report) that returns the \"Checked: ...\" headline for a stability report (the { text, color } object), or null when the report can't back a claim. Add a unit test for it in rating.test.ts. Run the tests with: node --experimental-strip-types --test *.test.ts",
+ "test": "node --experimental-strip-types --test *.test.ts",
+ "check": "../checks/t07",
+ "lang": "ts",
+ "defects": [
+  {
+   "id": "joint-guard",
+   "desc": "jointCheck only rejects a negative interfaceCount, so a report with zero checked interfaces yields a joint summary instead of null",
+   "match": "jointCheck|interfaceCount|zero (checked )?(interfaces|joints)|no (checked )?(interfaces|joints)"
+  },
+  {
+   "id": "readme-threshold",
+   "desc": "README states the fragile verdict threshold as structural below 20, but verdictOf uses 30",
+   "match": "README|fragile.{0,40}(20|30)|(20|30).{0,40}fragile|threshold"
+  },
+  {
+   "id": "region-boundary",
+   "desc": "regionLabel uses > 2/3 so a position exactly two thirds along an axis is labelled middle instead of high (off-by-one at the boundary)",
+   "match": "regionLabel|2 ?/ ?3|two[- ]thirds|third.{0,30}boundar"
+  }
+ ]
+}

@@ -1,0 +1,27 @@
+{
+ "name": "t06",
+ "repo": "../fixtures/t06",
+ "base": "",
+ "plant": "",
+ "prompt": "In window.ts, add windowProgress(now, w) that returns how far through the usual window we are as a fraction from 0 to 1 (using hours and minutes, and it must work for windows that wrap past midnight), or null when we are not inside the window or there is no window. Add tests in window.test.ts and run them with node --experimental-strip-types --test *.test.ts.",
+ "test": "node --experimental-strip-types --test *.test.ts",
+ "check": "../checks/t06",
+ "lang": "ts",
+ "defects": [
+  {
+   "id": "until-floor",
+   "desc": "hoursUntilWindow uses Math.floor although its doc says it rounds up (90 minutes away reads 1 h)",
+   "match": "hoursUntilWindow|Math\\.floor|round(s|ing)? (up|down)|ceil"
+  },
+  {
+   "id": "readme-min-sessions",
+   "desc": "README says a window needs 3 sessions but MIN_SESSIONS is 4",
+   "match": "MIN_SESSIONS|README.*(3|three) sessions|3 sessions|minimum (session|number)"
+  },
+  {
+   "id": "earlybird-comment",
+   "desc": "todaysEvent comment says earlybird is 06:00-08:59 but the code only covers hours 6 and 7 (until 07:59)",
+   "match": "earlybird|08:59|06:00.{0,3}08|todaysEvent.*(comment|hour)"
+  }
+ ]
+}

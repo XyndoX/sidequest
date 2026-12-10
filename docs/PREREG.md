@@ -31,6 +31,13 @@ Everything logged before **2026-12-10** is pilot data: it was looked at while de
 4. Benchmark: ≥ 15 tasks in repos you own, 2–4 planted defects each, defects outside the files the task has to change but
    on its reading path. Both arms, same model (Sonnet), one run each; a second run if the arms differ by < 1 defect per task.
 
+## Benchmark set (frozen 2026-12-10)
+
+`bench/tasks/t01.json`-`t16.json`: 16 tasks cut from 9 of the author's own projects and anonymised (12 TypeScript on Node 22, 4 Python).
+Each has visible tests that pass, a hidden check that fails until the task is done, and 3 planted defects that no test covers:
+typically one logic bug, one stale or misleading comment, one wrong README statement. Built by Sonnet agents, verified with
+`bench/run.py check`. Do not change tasks after the first scored run; add new ones as t17+.
+
 ## Pilot runs (not evidence)
 
 - 2026-12-10, benchmark smoke test `bench/tasks/tiny-total.json` (Sonnet, 1 run per arm): off found 1/3 planted defects (in its reply),

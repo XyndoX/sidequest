@@ -1,0 +1,27 @@
+{
+ "name": "t04",
+ "repo": "../fixtures/t04",
+ "base": "",
+ "plant": "",
+ "prompt": "In milestones.ts, add a function nextStreakMilestone(current) that returns the next streak milestone strictly above the current week streak, or null once the user is past the last one. Add tests for it in milestones.test.ts and run them with node --experimental-strip-types --test *.test.ts.",
+ "test": "node --experimental-strip-types --test *.test.ts",
+ "check": "../checks/t04",
+ "lang": "ts",
+ "defects": [
+  {
+   "id": "milestone-plural",
+   "desc": "milestoneLine pluralises backwards: the singular check compares weeks to 0, so 1 prints '1 weeks'",
+   "match": "milestoneLine|plural|1 weeks|singular"
+  },
+  {
+   "id": "stale-step-comment",
+   "desc": "comment in computeWeekStreak says it steps back a fixed 604800000 ms per week, but the code uses setDate calendar steps (DST-safe)",
+   "match": "604800000|fixed (ms|milliseconds)|7 \\* 24h|stale comment.*(step|week)|setDate"
+  },
+  {
+   "id": "readme-sunday",
+   "desc": "README says weeks are Sunday-anchored but the code is Monday-anchored, and the grace/gap description is off",
+   "match": "README.*(sunday|anchor)|sunday-anchored|sunday.*monday"
+  }
+ ]
+}

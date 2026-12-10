@@ -1,0 +1,27 @@
+{
+ "name": "t10",
+ "repo": "../fixtures/t10",
+ "base": "",
+ "plant": "",
+ "prompt": "In matcher.ts, add matchAllKeywords(commentText, keywords, wholeWordMatch = true) that returns an array with every keyword that matches the comment (the original keyword strings, in the order given, each listed once), instead of only the first. Reuse the same cleaning and matching rules as matchKeywords. Add tests in matcher.test.ts. Run the tests with: node --experimental-strip-types --test *.test.ts",
+ "test": "node --experimental-strip-types --test *.test.ts",
+ "check": "../checks/t10",
+ "lang": "ts",
+ "defects": [
+  {
+   "id": "numeric-o-keyword",
+   "desc": "isNumericLikeKeyword treats a keyword made only of the letter o (e.g. 'oo') as numeric, so the O/0 fold changes plain word keywords",
+   "match": "isNumericLike|numeric-like|letter o|O/0|homoglyph"
+  },
+  {
+   "id": "wholeword-default-doc",
+   "desc": "matchKeywords doc comment says wholeWordMatch defaults to false, but the parameter defaults to true",
+   "match": "wholeWordMatch.{0,60}default|default.{0,60}wholeWord|defaults? to false"
+  },
+  {
+   "id": "stale-zwj-todo",
+   "desc": "stale TODO in text.ts about stripping zero-width joiners, although stripSpecialCharacters already removes U+200D",
+   "match": "zero-width|joiner|200D|TODO"
+  }
+ ]
+}

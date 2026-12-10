@@ -1,0 +1,27 @@
+{
+ "name": "t08",
+ "repo": "../fixtures/t08",
+ "base": "",
+ "plant": "",
+ "prompt": "In options.ts, add a fourth option called detail with the values auto, low and high (default auto, same shape as the other options, with a short hint for each choice), so parseOptions validates it. In chips.ts make optionChips show it as \"Low detail\" / \"High detail\" when it is not auto (after the size chip). Update the existing tests that need it and add tests for the new option in options.test.ts. Run the tests with: node --experimental-strip-types --test *.test.ts",
+ "test": "node --experimental-strip-types --test *.test.ts",
+ "check": "../checks/t08",
+ "lang": "ts",
+ "defects": [
+  {
+   "id": "array-input",
+   "desc": "parseOptions accepts an array as the options object (typeof [] is 'object'), so it returns defaults instead of rejecting it",
+   "match": "parseOptions.{0,60}(array|non-object)|(array|non-object).{0,60}parseOptions|Array\\.isArray"
+  },
+  {
+   "id": "size-hint-gap",
+   "desc": "the size M hint says 'About 500–1,000 pieces' leaving a 400-500 gap after the S hint 'Up to about 400'",
+   "match": "size.{0,40}(hint|range|gap)|(hint|range|gap).{0,40}(size|S\\b|M\\b)|500.{0,20}1,?000|400.{0,10}500"
+  },
+  {
+   "id": "stale-todo-defaults",
+   "desc": "stale TODO above DEFAULT_OPTIONS says to drop the export once the form reads defaults from the server, but it is still used by parseOptions",
+   "match": "TODO|DEFAULT_OPTIONS.{0,60}(stale|export|server)|stale.{0,40}DEFAULT_OPTIONS"
+  }
+ ]
+}

@@ -1,0 +1,27 @@
+{
+ "name": "t09",
+ "repo": "../fixtures/t09",
+ "base": "",
+ "plant": "",
+ "prompt": "parseCsv in csv.ts only handles comma-separated files, but some of our users export with semicolons or tabs. Add an optional second argument options with a delimiter field (default \",\") so parseCsv(text, { delimiter: \";\" }) works, including quoted fields containing the delimiter. Add tests in csv.test.ts. Run the tests with: node --experimental-strip-types --test *.test.ts",
+ "test": "node --experimental-strip-types --test *.test.ts",
+ "check": "../checks/t09",
+ "lang": "ts",
+ "defects": [
+  {
+   "id": "whole-word-default",
+   "desc": "toRules defaults wholeWord to false (only the literal 'true' enables it) although the Rule docs say the default is true",
+   "match": "wholeWord|whole_word|whole[- ]word"
+  },
+  {
+   "id": "extra-cells-comment",
+   "desc": "parseCsv header comment claims rows with more cells than headers are rejected, but extra cells are silently ignored",
+   "match": "more cells|extra cells|rejected|parseCsv.{0,60}(comment|doc)"
+  },
+  {
+   "id": "pipe-separator-doc",
+   "desc": "README says keywords may be separated by pipes, but toRules only splits on commas",
+   "match": "pipe|README.{0,60}keywords|keywords.{0,60}(pipe|separat)"
+  }
+ ]
+}

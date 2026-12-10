@@ -1,0 +1,27 @@
+{
+ "name": "t12",
+ "repo": "../fixtures/t12",
+ "base": "",
+ "plant": "",
+ "prompt": "In differ.ts, diffTasks does not notice when a task's estimatedMinutes or its projectId changes. Make it report those changes like the other tracked fields. Also add an exported summarizeDiff(diff: DiffResult): string that returns the task changes as counts in the form \"+<added> -<removed> ~<modified>\" (every modified entry counts once, project changes are ignored), for example \"+2 -1 ~3\". Add tests to differ.test.ts and run the tests with `node --experimental-strip-types --test *.test.ts`.",
+ "test": "node --experimental-strip-types --test *.test.ts",
+ "check": "../checks/t12",
+ "lang": "ts",
+ "defects": [
+  {
+   "id": "single-tag",
+   "desc": "renderTaskLine only shows tags when task.tags.length > 1, so a task with exactly one tag renders no tag",
+   "match": "tags\\.length\\s*>\\s*1|(single|one|exactly one|1) tag|showTags"
+  },
+  {
+   "id": "tagschanged-doc",
+   "desc": "the tagsChanged doc comment says it returns true if the tags are identical but it returns true when they differ",
+   "match": "tagsChanged.*(doc|comment|inverted|opposite|identical)|(doc|comment).*tagsChanged"
+  },
+  {
+   "id": "readme-undated",
+   "desc": "README says sortTasks puts tasks without a due date before dated ones but the code sorts undated tasks last",
+   "match": "README.*(sortTasks|due date|undated)|undated.*(before|first|last)|without a due date"
+  }
+ ]
+}

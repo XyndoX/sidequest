@@ -1,0 +1,27 @@
+{
+ "name": "t11",
+ "repo": "../fixtures/t11",
+ "base": "",
+ "plant": "",
+ "prompt": "In award.ts, updateHolder gives the award to whichever owner comes first in the list when several owners tie for the longest chain and nobody holds it yet. Change that: if nobody holds the award after the recalculation (it was unclaimed, or the current holder dropped below MIN_CHAIN) and two or more owners are tied for the longest chain of at least MIN_CHAIN links, nobody gets it and updateHolder returns null. Everything else stays as it is. Add tests for the tie cases to award.test.ts and run the tests with `node --experimental-strip-types --test *.test.ts`.",
+ "test": "node --experimental-strip-types --test *.test.ts",
+ "check": "../checks/t11",
+ "lang": "ts",
+ "defects": [
+  {
+   "id": "loop-closing",
+   "desc": "longestChain never counts the link that closes a loop (a triangle of links gives 2 instead of 3) because the start node stays in the visited set",
+   "match": "clos(es|ing)\\b.*(loop|cycle|circuit)|(loop|cycle|circuit|triangle)s?\\b.*(undercount|not counted|miscount|one (link )?(short|fewer)|too (low|short)|2 instead of 3)|start node.*visited"
+  },
+  {
+   "id": "readme-min",
+   "desc": "README says a chain needs at least 6 links to take the award but MIN_CHAIN is 5",
+   "match": "README.*(6|six)|(6|six) links.*(MIN_CHAIN|5)|MIN_CHAIN.*(5|five).*(6|six)"
+  },
+  {
+   "id": "stale-cache-comment",
+   "desc": "comment in longest.ts says results are memoised per grid in chainCache but no such cache exists",
+   "match": "chainCache|memoi[sz]"
+  }
+ ]
+}

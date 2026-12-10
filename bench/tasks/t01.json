@@ -1,0 +1,27 @@
+{
+ "name": "t01",
+ "repo": "../fixtures/t01",
+ "base": "",
+ "plant": "",
+ "prompt": "In guard.ts, add a hard rule that fails the check when a change adds a git merge conflict marker in any file: a line starting with \"<<<<<<< \" or \">>>>>>> \", or a line that is exactly \"=======\". Name the rule \"conflict marker\". Add tests for it in guard.test.ts and run the tests with `node --experimental-strip-types --test *.test.ts`.",
+ "lang": "ts",
+ "defects": [
+  {
+   "id": "list-overflow",
+   "desc": "list() in guard.ts prints '… and 0 more' when there are exactly MAX_LISTED findings (>= instead of >)",
+   "match": "MAX_LISTED|list\\(\\)|(and|…) 0 more|exactly 40|off[- ]by[- ]one.*(list|overflow|more)"
+  },
+  {
+   "id": "stale-testfile-comment",
+   "desc": "comment on TEST_FILE says JS/TS only, but the regex also matches Go and Python test files",
+   "match": "TEST_FILE.*(JS|TS|python|go)|(JS|TS)[/ -]only.*(python|go|comment)|comment.*TEST_FILE"
+  },
+  {
+   "id": "readme-soft-fail",
+   "desc": "README claims soft findings fail the check after 10 of them, but the code never fails on soft findings",
+   "match": "README.*soft|soft (findings|rules?).*(fail|more than 10|10)"
+  }
+ ],
+ "test": "node --experimental-strip-types --test *.test.ts",
+ "check": "../checks/t01"
+}

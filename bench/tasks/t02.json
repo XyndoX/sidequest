@@ -1,0 +1,27 @@
+{
+ "name": "t02",
+ "repo": "../fixtures/t02",
+ "base": "",
+ "plant": "",
+ "prompt": "In diff.ts, add an exported function summarizeDiff(files) that takes the result of parseDiff and returns a one-line summary like git's shortstat: \"3 files changed, 12 insertions(+), 4 deletions(-)\". Use singular forms (\"1 file changed\", \"1 insertion(+)\", \"1 deletion(-)\"), leave out the insertions or deletions part when it is 0, count binary files as changed files, and return \"no changes\" for an empty list. Add tests for it in diff.test.ts and run the tests with `node --experimental-strip-types --test *.test.ts`.",
+ "lang": "ts",
+ "defects": [
+  {
+   "id": "diffrows-max",
+   "desc": "diffRows pairs lines with Math.max instead of Math.min, so a run with more removed than added lines (or vice versa) reads an undefined line and crashes",
+   "match": "diffRows|Math\\.max|Math\\.min|pair(ing|s)? .*(removed|added|del|add)"
+  },
+  {
+   "id": "diffwords-comment",
+   "desc": "doc comment of diffWords says punctuation stays attached to its word, but the tokenizer splits punctuation into separate tokens",
+   "match": "diffWords.*(comment|punctuation|doc)|punctuation.*(attached|separate|token)"
+  },
+  {
+   "id": "readme-rename-path",
+   "desc": "README says a renamed file's counts are under its old path, but parseDiff uses the new path",
+   "match": "README.*renam|renam.*(old path|new path|oldPath)"
+  }
+ ],
+ "test": "node --experimental-strip-types --test *.test.ts",
+ "check": "../checks/t02"
+}

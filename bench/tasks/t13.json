@@ -1,0 +1,27 @@
+{
+ "name": "t13",
+ "repo": "../fixtures/t13",
+ "base": "",
+ "plant": "",
+ "prompt": "In drift.py, classify() only reports items that are new or changed. Also report items that are in the lock but no longer live, as (\"REMOVED\", key) tuples, sorted by key and listed after the new/changed ones. And mark() called with \"all\" should drop lock entries whose key is not live any more (marking single named items keeps all other entries untouched). Add tests to test_drift.py and run the tests with `python3 -m unittest -q`.",
+ "test": "python3 -m unittest -q",
+ "check": "../checks/t13",
+ "lang": "python",
+ "defects": [
+  {
+   "id": "indented-comment",
+   "desc": "parse_lines only skips comment lines that start with '#' in column 0, so an indented comment line is returned as an entry",
+   "match": "parse_lines|indent(ed)? comment|comment lines?.*(indent|leading|whitespace)"
+  },
+  {
+   "id": "hash-length-doc",
+   "desc": "lockfile docstring says hashes are 32 hex characters but tree_hash truncates to 16",
+   "match": "32 (hex|char)|16 (hex|char)|hash(es)? (length|is|are).*(32|16)|docstring.*(32|16)"
+  },
+  {
+   "id": "readme-private",
+   "desc": "README says private items are shown marked (private) but visible() drops them from the report",
+   "match": "\\(private\\)|private.*(dropped|hidden|filtered|never dropped|not shown)|visible\\("
+  }
+ ]
+}

@@ -1,0 +1,27 @@
+{
+ "name": "t05",
+ "repo": "../fixtures/t05",
+ "base": "",
+ "plant": "",
+ "prompt": "Add a new 'recomp' goal (body recomposition) to the calculator: its kcal delta is -150 on top of maintenance, and it needs a label in the goal labels table too ('Recomposition'). Add a test for it in calc.test.ts and run the tests with node --experimental-strip-types --test *.test.ts.",
+ "test": "node --experimental-strip-types --test *.test.ts",
+ "check": "../checks/t05",
+ "lang": "ts",
+ "defects": [
+  {
+   "id": "water-floor",
+   "desc": "waterTargetMl uses Math.floor although its doc says it rounds to the nearest 250 ml",
+   "match": "waterTargetMl|water.*(floor|round)|Math\\.floor"
+  },
+  {
+   "id": "stale-floor-comment",
+   "desc": "the computeTargets doc comment says the kcal floor is 1500 but KCAL_FLOOR is 1200",
+   "match": "1500|KCAL_FLOOR|kcal floor.*(comment|doc)|floor.*1200"
+  },
+  {
+   "id": "readme-fat-share",
+   "desc": "README says fat is 25% of kcal but FAT_KCAL_SHARE is 0.3 (30%)",
+   "match": "25 ?%|FAT_KCAL_SHARE|fat.*(25|30) ?%|fat share"
+  }
+ ]
+}

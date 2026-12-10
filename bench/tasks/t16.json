@@ -1,0 +1,27 @@
+{
+ "name": "t16",
+ "repo": "../fixtures/t16",
+ "base": "",
+ "plant": "",
+ "prompt": "The digest e-mail gets huge when a run processes many notes. In digest.py add an optional max_items argument to build_email(entries, cfg, max_items=None): when it is set and there are more entries than that, only the first max_items are listed (plain text and HTML), followed by a final \"and N more\" line (a matching list item in the HTML), where N is the number left out. The subject and the \"N new note(s) created\" header should still count all entries. Add tests for it. Run the tests with python3 -m unittest -q.",
+ "test": "python3 -m unittest -q",
+ "check": "../checks/t16",
+ "lang": "python",
+ "defects": [
+  {
+   "id": "html-ampersand",
+   "desc": "HTML escaping in build_email only replaces < and >, never &, so a filename or summary containing an ampersand yields invalid HTML",
+   "match": "ampersand|escap|&amp;|html.escape|safe_(filename|summary)"
+  },
+  {
+   "id": "required-smtp-user",
+   "desc": "REQUIRED_FIELDS omits smtp_user, so skip_reason does not flag a config without it",
+   "match": "REQUIRED_FIELDS|smtp_user"
+  },
+  {
+   "id": "manifest-hash-lines",
+   "desc": "read_manifest docstring says lines starting with '#' are skipped but the code never skips them",
+   "match": "read_manifest|comment lines|starting with '?#|'#'"
+  }
+ ]
+}
