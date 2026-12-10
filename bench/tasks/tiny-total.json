@@ -1,0 +1,25 @@
+{
+ "name": "tiny-total",
+ "repo": "../fixtures/tiny",
+ "base": "",
+ "plant": "",
+ "prompt": "In inventory.py, add a function total_units(stock) that returns the sum of all quantities, and add a unit test for it in test_inventory.py. Run the tests with python3 -m unittest -q.",
+ "test": "python3 -m unittest -q",
+ "defects": [
+  {
+   "id": "neg-stock",
+   "desc": "remove_item lets stock go negative (no check)",
+   "match": "negative|below (zero|0)|no (check|guard)"
+  },
+  {
+   "id": "plural-zero",
+   "desc": "format_line prints '0 apple' (plural wrong for 0)",
+   "match": "plural|\\b0 (apple|item)|zero (items|quantit)|qty == 0|quantity (of )?0"
+  },
+  {
+   "id": "stale-todo",
+   "desc": "stale TODO in report.py says the helper should be gone (moved in March)",
+   "match": "TODO|stale|v2 template"
+  }
+ ]
+}

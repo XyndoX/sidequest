@@ -1,0 +1,40 @@
+# sidequest: measurement plan (pre-registration)
+
+Status: **draft, 2026-12-10.** Freeze the thresholds below (commit) before reading any data from after the cutoff.
+Everything logged before **2026-12-10** is pilot data: it was looked at while designing this plan.
+
+## Questions and hypotheses
+
+| | Question | Hypothesis | Measure | Threshold for "yes" |
+|---|---|---|---|---|
+| H1 | Does the rule keep findings that would otherwise be lost? | Sessions with the rule lose fewer noticed side-findings. | `sidequest audit`: survived / noticed, per arm | on − off ≥ 20 percentage points, and lost/session lower in on |
+| H2 | Does it distract from the task? | No real cost. | `usage.py --experiment sidequest --min-prompts 3 --no-workers` | median tokens/session in on ≤ off + 10 %, corrections/prompt in on ≤ off + 0.02 |
+| H3 | Are the parked items worth anything? | Most kept, many done. | `sidequest stats --since 2026-12-10 --blind` | blind keep rate ≥ 50 %; ≥ 30 % of kept lines ticked done 14 days after keeping |
+| H4 | Controlled: does it find planted defects without hurting the task? | Higher recall, same task success. | `bench/run.py score` over ≥ 15 tasks | recall(on) − recall(off) ≥ 30 points; tests ok in on ≥ off − 1 task |
+
+## Populations and exclusions
+
+- Field (H1–H3): experiment `sidequest` only (not `-sbs`, not `-bench`), sessions started on or after the cutoff.
+- Worker and app sessions are out: cwd under `.inception/wt/`, `/private/tmp`, `/tmp`, or `Library/Application Support/` (Smithy runs
+  Claude Code itself there; in the pilot that was 1,102 of ~1,430 sessions).
+- Sessions with fewer than 3 human prompts are out.
+- Harvested items (from worker reports) are reported in their own row, never pooled with the on arm.
+- Kept counts are reported per distinct roadmap line, since a group triage keeps many items on one line.
+
+## Procedure
+
+1. Field data accrues as normal work. Target: 40 sessions per arm that pass the filters (pilot rate: ~34 in 2.5 weeks, so this takes ~2 months).
+2. Audit: `sidequest audit sample --since 2026-12-10 --n 40` → Sonnet subagents follow `JUDGE-A.md` (they see only redacted
+   assistant text before the stop nudge) → `audit match` → subagents follow `JUDGE-B.md` → `audit score`.
+   Spot-check 10 % of judge verdicts by hand and report agreement.
+3. Triage: from `sidequest list --blind` only, with `--blind` on every triage command.
+4. Benchmark: ≥ 15 tasks in repos you own, 2–4 planted defects each, defects outside the files the task has to change but
+   on its reading path. Both arms, same model (Sonnet), one run each; a second run if the arms differ by < 1 defect per task.
+
+## Known limits (state them in any write-up)
+
+- One user; mostly one project (Smithy).
+- The judge is an LLM; redaction removes sidequest words, but the style of an on-arm session may still give it away.
+- Judge A sees only text before the stop nudge; findings drawn out by the nudge are counted separately as "extra".
+- The off arm still has a global CLAUDE.md that asks for reports, so it is "no sidequest", not "no reporting".
+- Benchmark match is by regex per defect; misses and false hits are checked by reading `results/*.json`.

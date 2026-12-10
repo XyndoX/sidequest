@@ -30,8 +30,13 @@ The inbox lives at `<repo>/.sidequest/inbox.jsonl`. It is git-excluded and share
 
 Rules for agents are easy to add and hard to judge, so sidequest measures itself. Each session lands in arm **on** (rule loaded) or **off** (no rule) by a hash of its session id.
 
-- `sidequest stats` shows, per arm: items parked, explored, kept and dropped, plan changes, and how many kept items were later ticked `[x]` in the roadmap. The last number is the one that matters.
-- `/sculpt:usage --experiment sidequest` (with the [sculpt](https://github.com/XyndoX/sculpt) plugin) compares tokens, interrupts, corrections and your ratings per arm.
+- `sidequest stats [--since DATE] [--blind]` shows, per arm: items parked, explored, kept and dropped, plan changes, distinct roadmap lines kept, and how many of those lines were later ticked `[x]`.
+- `sidequest list --blind` shuffles the inbox and hides kind and source; triage from it with `triage ID --blind ...` so `stats --blind` counts only judgements you made without knowing where an item came from.
+- `sidequest audit sample | match | score` measures what the off arm can't show by itself: which side-findings the agent *noticed* (blind judge on its redacted messages) and which of them *survived* the session (parked, written to the roadmap, or told to you) instead of getting lost. Judges are in-session subagents that follow the generated `JUDGE-A.md` / `JUDGE-B.md`; packets stay in `~/.claude/sculpt/audit/`.
+- `/sculpt:usage --experiment sidequest --min-prompts 3 --no-workers --by-project` (with the [sculpt](https://github.com/XyndoX/sculpt) plugin) compares tokens, interrupts, corrections and your ratings per arm, only for sessions where a person actually worked.
+- `bench/run.py` is a controlled benchmark: the same task with planted side defects runs once per arm (`claude -p`, forced arm, logged as experiment `sidequest-bench`) and scores planted defects found, tests passing and cost. Task format and a tiny fixture are in `bench/`.
+
+The analysis plan, hypotheses and thresholds are in [docs/PREREG.md](docs/PREREG.md).
 
 Once you have decided, set `SIDEQUEST_EXPERIMENT=off` to load the rule in every session.
 
@@ -51,6 +56,7 @@ Restart Claude Code. Other agent CLIs can get the rule in their prompt via `side
 | `SIDEQUEST_VAULT` | Obsidian vault for the notes. Default: your iCloud Obsidian vault, if there is exactly one. |
 | `SIDEQUEST_EXPERIMENT=off` | No A/B split; the rule loads in every session. |
 | `SIDEQUEST_ARM=on\|off` | Force an arm, e.g. for side-by-side tests. |
+| `SIDEQUEST_EXP_NAME` | Experiment name to log a forced-arm session under (default `sidequest-sbs`; the benchmark uses `sidequest-bench`). |
 | `SIDEQUEST_SESSION` | Session name for entries made outside Claude Code. |
 
 MIT licensed.
