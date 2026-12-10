@@ -107,6 +107,13 @@ of the on arm checked by hand: all correct. Opus notices far more than Sonnet ev
 look-out line works much better on Opus (+40) than on Sonnet (+15), at +20 % cost. All 16 tasks were seen before (t01-t08
 used for tuning), so this is exploratory; the confirmatory run on new tasks t17+ should include both models.
 
+### Second judge (free): Inkling 2 Small on NVIDIA Build re-judged the Opus round (rejudge run 48674493263)
+
+87 of 96 results got a readable verdict (9 failed after 3 tries; ~100-190 s per call). On the 261 defect verdicts both judges
+gave: **agreement 100 %, Cohen's kappa 1.00** (99 found by each). Scores with Inkling: off 22 %, on 58 % (+39, CI +21 to +57),
+classic 38 % (+16, CI +5 to +27), the same as with Sonnet. Judging is robust to the judge model; future runs use the free judge
+(`bench.yml` default `judge_api=nvidia`, 12 calls in flight, within the 40 requests/min limit).
+
 ## Codex review (2026-12-10) and fixes in 0.6.1
 
 An independent GPT-5.5 review found, among others: workflow inputs spliced into shell; no check that the treatment was
