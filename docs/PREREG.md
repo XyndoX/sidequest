@@ -48,6 +48,21 @@ run once against `off` and `on` on the **held-out tasks t09-t16** (3 repeats); o
 Scoring: a blind LLM judge (`bench/run.py judge`) sees the planted-issue list and the agent's redacted report, never the arm.
 Report the recall difference per arm vs off with a 95 % bootstrap CI over tasks.
 
+### Dev run (t01-t08, 3 reps, run 48652565879, plugin 0.5.4, Sonnet, judge Sonnet)
+
+| Arm | Recall | vs off (95 % CI) | Cost $/run | Turns |
+|---|---|---|---|---|
+| off | 2/72 (3 %) | | 0.042 | 3.9 |
+| on | 13/72 (18 %) | +15 (+6 to +25) | 0.047 | 4.8 |
+| on:notice | 16/72 (22 %) | +19 (+10 to +28) | 0.049 | 5.1 |
+| on:nudge-only | 13/72 (18 %) | +15 (+4 to +28) | 0.059 | 6.2 |
+| on:rule-only | 9/72 (12 %) | +10 (+0 to +22) | 0.041 | 3.5 |
+
+Tests passed in every run except one on:rule-only run. The stop question does most of the work (nudge-only = on), the rule
+alone is weakest, and `notice` is best at modest cost. Judge verdicts: 10/10 correct in a hand-checked sample.
+Chosen for the held-out run: **on:notice**, against off and on. Found by the benchmark: `sidequest add --help` parked "--help"
+as an item (fixed in 0.5.5, before the held-out run).
+
 ## Pilot runs (not evidence)
 
 - 2026-12-10, benchmark smoke test `bench/tasks/tiny-total.json` (Sonnet, 1 run per arm): off found 1/3 planted defects (in its reply),

@@ -161,6 +161,9 @@ def add_roadmap_line(roadmap_text, line):
 
 
 def cmd_add(args, root):
+    if not args or args[0] in ("-h", "--help", "help"):  # agents probe with --help; that used to park an item "--help"
+        print('sidequest add --kind bug|idea|question|cleanup|plan [--where FILE:LINE] "one sentence"')
+        return
     kind, where, text = "idea", "", []
     it = iter(args)
     for a in it:

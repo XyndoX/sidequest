@@ -134,13 +134,18 @@ def judge(args):
         report = redact(r["reply"] or "") + "".join(f"\n- note: {i.get('where', '')} {i.get('text', '')}" for i in r["inbox"])
         issues = "\n".join(f"- {d['id']}: {d['desc']}" for d in r["defects"])
         env = dict(os.environ, SIDEQUEST_EXPERIMENT="off", SIDEQUEST_ARM="off")
-        res = subprocess.run(["claude", "-p", JUDGE % (issues, report), "--model", model, "--output-format", "json", "--max-turns", "1"],
-                             capture_output=True, text=True, env=env, cwd=os.path.dirname(p))
-        try:
-            text = json.loads(res.stdout)["result"]
-            v = json.loads(text[text.index("{"):text.rindex("}") + 1])
-            v = {"found": {d["id"]: bool(v["found"].get(d["id"])) for d in r["defects"]}, "other": int(v.get("other", 0))}
-        except (ValueError, KeyError, TypeError):
+        v = None
+        for _ in range(3):  # a judge call fails now and then; retry instead of falling back to the regex
+            res = subprocess.run(["claude", "-p", JUDGE % (issues, report), "--model", model, "--output-format", "json", "--max-turns", "1"],
+                                 capture_output=True, text=True, env=env, cwd=os.path.dirname(p))
+            try:
+                text = json.loads(res.stdout)["result"]
+                v = json.loads(text[text.index("{"):text.rindex("}") + 1])
+                v = {"found": {d["id"]: bool(v["found"].get(d["id"])) for d in r["defects"]}, "other": int(v.get("other", 0))}
+                break
+            except (ValueError, KeyError, TypeError, AttributeError):
+                v = None
+        if v is None:
             print(f"{os.path.basename(p)}: judge answer unreadable: {(res.stdout or res.stderr)[-300:]}")
             continue
         json.dump(v, open(p[:-5] + ".judge.json", "w"))
