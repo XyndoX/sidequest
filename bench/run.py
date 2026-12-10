@@ -189,7 +189,8 @@ def judge(args):
     redact = _redact()
     todo = [p for p in sorted(glob.glob(os.path.join(out, "results", "*.json"))) if is_result(p) and not os.path.exists(jpath(p, tag))]
     todo = todo[:int(opt(args, "--limit", "100000"))]
-    workers = int(opt(args, "--workers", "4" if api == "nvidia" else "1"))  # NVIDIA Build free tier: 40 requests/min
+    # NVIDIA Build free tier: 40 requests/min, but one call takes ~100-190 s, so 12 in flight is ~6 requests/min
+    workers = int(opt(args, "--workers", "12" if api == "nvidia" else "1"))
 
     def one(p):
         t0 = time.time()
