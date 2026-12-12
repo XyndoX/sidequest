@@ -9,11 +9,12 @@ on:
       model: {description: "judge model", default: "thinkingmachines/inkling-2-small"}
       tag: {description: "name for these verdicts", default: "nvidia"}
       limit: {description: "judge at most this many results (empty = all)", default: ""}
+      mode: {description: "judge (planted defects found?) or precision (every reported finding checked against the code)", default: "judge"}
 permissions: {contents: read, actions: read}
 jobs:
   rejudge:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -26,10 +27,17 @@ jobs:
           MODEL: ${{ inputs.model }}
           TAG: ${{ inputs.tag }}
           LIMIT: ${{ inputs.limit }}
+          MODE: ${{ inputs.mode }}
         run: |
           if [ "$API" = claude ]; then npm install -g @anthropic-ai/claude-code; fi
-          python3 bench/run.py judge --out out --api "$API" --model "$MODEL" --tag "$TAG" --limit "${LIMIT:-100000}"
+          python3 bench/run.py "$MODE" --out out --api "$API" --model "$MODEL" --tag "$TAG" --limit "${LIMIT:-100000}"
+      - name: Precision score
+        if: inputs.mode == 'precision'
+        env: {TAG: "${{ inputs.tag }}"}
+        run: |
+          { echo '## Precision (every reported finding checked against the code)'; python3 bench/run.py precscore --out out --tag "$TAG"; } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Score and agreement with the original judge
+        if: inputs.mode != 'precision'
         env: {TAG: "${{ inputs.tag }}"}
         run: |
           { echo '## Score with the new judge'; python3 bench/run.py score --out out --tag "$TAG";

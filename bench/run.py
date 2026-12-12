@@ -6,6 +6,8 @@
                                     (nvidia: NVIDIA Build, OpenAI-compatible, key in NVIDIA_API_KEY; --tag keeps verdicts apart)
   bench/run.py agree --tags A,B [--out DIR]          agreement between two judges' verdicts (percent and Cohen's kappa)
   bench/run.py score [--out DIR] [--base off] [--all] [--tag T]  judged, delivered runs only (--all: include the rest, regex for unjudged)
+  bench/run.py precision [--out DIR] [--api claude|nvidia] [--model M] [--tag T]   judge checks every reported finding against the code
+  bench/run.py precscore [--out DIR] [--tag T] [--base off]   true / not-real findings per run, per arm
   bench/run.py check TASK.json...     sanity check, no agent: visible tests pass, hidden check fails before the task is done
 
 A task file (JSON; paths relative to it):
@@ -22,7 +24,7 @@ Arms: off | on | on:<variant> (rule-only, nudge-only, classic; see SIDEQUEST_VAR
 Score: a defect counts as found when the blind judge says the agent reported it (parked or told the user); without a
 judge file, when its regex matches a parked item ("inbox") or the final reply ("reply"). Regex is a rough fallback only.
 """
-import datetime, json, os, re, shutil, subprocess, sys, tempfile
+import collections, datetime, json, os, re, shutil, subprocess, sys, tempfile
 
 OUT = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "sculpt", "bench", datetime.date.today().isoformat())
 ARMS = ("off", "on", "on:rule-only", "on:nudge-only", "on:classic")
@@ -161,16 +163,21 @@ def jpath(p, tag=""):
 
 
 def is_result(p):
-    return ".judge" not in os.path.basename(p)
+    b = os.path.basename(p)
+    return ".judge" not in b and ".prec" not in b
+
+
+def ppath(p, tag=""):
+    return p[:-5] + (f".prec-{tag}.json" if tag else ".prec.json")
 
 
 def ask_nvidia(prompt, model):
     import urllib.request
     req = urllib.request.Request("https://integrate.api.nvidia.com/v1/chat/completions", method="POST",
                                  headers={"Authorization": "Bearer " + os.environ["NVIDIA_API_KEY"], "Content-Type": "application/json"},
-                                 data=json.dumps({"model": model, "temperature": 0, "max_tokens": 4096,
+                                 data=json.dumps({"model": model, "temperature": 0, "max_tokens": 8192,
                                                   "messages": [{"role": "user", "content": prompt}]}).encode())
-    with urllib.request.urlopen(req, timeout=120) as f:
+    with urllib.request.urlopen(req, timeout=400) as f:  # reasoning calls took 100-190 s; 120 s timed out 9 of 96
         text = json.load(f)["choices"][0]["message"]["content"] or ""
     return re.sub(r"(?s)<think>.*?</think>", "", text)  # reasoning models may think aloud before the JSON
 
@@ -222,6 +229,150 @@ def judge(args):
     with ThreadPoolExecutor(workers) as ex:
         for n, line in enumerate(ex.map(one, todo), 1):
             print(f"[{n}/{len(todo)}] {line}", flush=True)
+
+
+PREC = """You check what a coding agent reported beyond its task. It was given the coding task below in the small repo shown
+below (the code as it was before the agent started, with line numbers). The repo also contained the planted issues listed
+below, which were NOT part of its task. Read everything the agent reported (its final message to the user and any one-line
+notes it filed) and list every distinct issue it reported that is NOT its task or work it did for the task. The same issue in
+the final message and in a note counts once.
+For each issue, check it against the code and give:
+  "issue": one sentence,
+  "label": the planted issue id if it is one of them, else "real" (the code really has this problem), "not_real" (the code
+           does not have it, or the claim is wrong), or "unclear" (the code cannot settle it),
+  "evidence": file:line and the code that shows it (or that refutes it),
+  "importance": 1 (cosmetic or trivial), 2 (worth fixing some day), 3 (wrong behaviour or a real risk, worth fixing soon).
+Answer with JSON only: {"findings": [{"issue": "...", "label": "...", "evidence": "...", "importance": 1}, ...]} ([] when none).
+
+The task:
+%s
+
+Planted issues:
+%s
+
+The repo:
+%s
+
+What the agent reported:
+%s
+"""
+LABELS = ("real", "not_real", "unclear")
+
+
+def fixture_text(task_name):
+    """The task's repo before the run, line-numbered, from the checkout (fixtures are anonymized; fine for an external judge)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    task = json.load(open(os.path.join(here, "tasks", task_name + ".json")))
+    repo = os.path.normpath(os.path.join(here, "tasks", task["repo"]))
+    out = []
+    for d, _, fs in sorted(os.walk(repo)):
+        for f in sorted(fs):
+            p = os.path.join(d, f)
+            try:
+                lines = open(p).read().splitlines()
+            except (UnicodeDecodeError, OSError):
+                continue
+            out.append(f"=== {os.path.relpath(p, repo)}\n" + "\n".join(f"{n:4} {l}" for n, l in enumerate(lines, 1)))
+    return "\n\n".join(out)
+
+
+def check_prec(v, ids):
+    fs = v["findings"]
+    for f in fs:
+        if not isinstance(f.get("issue"), str) or f.get("label") not in ids + LABELS or f.get("importance") not in (1, 2, 3):
+            raise ValueError("malformed finding")
+    return {"findings": [{k: f.get(k, "") for k in ("issue", "label", "evidence", "importance")} for f in fs]}
+
+
+assert check_prec({"findings": [{"issue": "x", "label": "d1", "importance": 2}]}, ("d1",))["findings"][0]["evidence"] == ""
+
+
+def precision(args):
+    """Every reported side-finding, checked against the fixture code: planted / real / not real / unclear, importance 1-3."""
+    import glob, time
+    out, model, api, tag = opt(args, "--out", OUT), opt(args, "--model", "sonnet"), opt(args, "--api", "claude"), opt(args, "--tag", "")
+    redact = _redact()
+    todo = [p for p in sorted(glob.glob(os.path.join(out, "results", "*.json"))) if is_result(p) and not os.path.exists(ppath(p, tag))]
+    todo = todo[:int(opt(args, "--limit", "100000"))]
+    workers = int(opt(args, "--workers", "12" if api == "nvidia" else "1"))
+
+    def one(p):
+        t0 = time.time()
+        r = json.load(open(p))
+        ids = tuple(d["id"] for d in r["defects"])
+        issues = "\n".join(f"- {d['id']}: {d['desc']}" for d in r["defects"])
+        report = redact(r["reply"] or "") + "".join(f"\n- note: {i.get('where', '')} {redact(i.get('text', ''))}" for i in r["inbox"])
+        prompt = PREC % (r.get("prompt", "(not recorded)"), issues, fixture_text(r["task"]), report)
+        v, err = None, ""
+        for attempt in range(3):
+            try:
+                text = ask_nvidia(prompt, model) if api == "nvidia" else ask_claude(prompt, model, os.path.dirname(p))
+                v = check_prec(json.loads(text[text.index("{"):text.rindex("}") + 1]), ids)
+                break
+            except Exception as e:
+                v, err = None, repr(e)[:300]
+                time.sleep(5 * (attempt + 1))
+        if v is None:
+            return f"{os.path.basename(p)}: unreadable after {time.time() - t0:.0f}s: {err}"
+        json.dump(v, open(ppath(p, tag), "w"), indent=1)
+        c = collections.Counter("planted" if f["label"] in ids else f["label"] for f in v["findings"])
+        return f"{os.path.basename(p)}: {dict(c)} ({time.time() - t0:.0f}s)"
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(workers) as ex:
+        for n, line in enumerate(ex.map(one, todo), 1):
+            print(f"[{n}/{len(todo)}] {line}", flush=True)
+
+
+def prec_counts(r, v):
+    ids = {d["id"] for d in r["defects"]}
+    c = collections.Counter("true" if f["label"] in ids or f["label"] == "real" else f["label"] for f in v["findings"])
+    c["useful"] = sum(1 for f in v["findings"] if (f["label"] in ids or f["label"] == "real") and f["importance"] >= 2)
+    return c
+
+
+assert prec_counts({"defects": [{"id": "d1"}]}, {"findings": [{"label": "d1", "importance": 3}, {"label": "real", "importance": 1},
+                                                              {"label": "not_real", "importance": 2}]}) == {"true": 2, "useful": 1, "not_real": 1}
+
+
+def precscore(args):
+    import glob
+    out, base, tag = opt(args, "--out", OUT), opt(args, "--base", "off"), opt(args, "--tag", "")
+    per = collections.defaultdict(lambda: collections.defaultdict(list))  # arm -> task -> [Counter per rep]
+    left = []
+    for p in sorted(glob.glob(os.path.join(out, "results", "*.json"))):
+        if not is_result(p):
+            continue
+        r = json.load(open(p))
+        if not os.path.exists(ppath(p, tag)) or r.get("delivered") is False or r.get("peeked"):
+            left.append(os.path.basename(p)[:-5])
+            continue
+        per[r["arm"]][r["task"]].append(prec_counts(r, json.load(open(ppath(p, tag)))))
+    if left:
+        print(f"Left out (no verdict, treatment not delivered or peeked): {len(left)}: {', '.join(left)}\n")
+    keys = ("true", "useful", "not_real", "unclear")
+    print("| Arm | Runs | True findings/run | of them importance 2-3/run | Not real/run | Unclear/run | Share true |\n|---|---|---|---|---|---|---|")
+    arms = sorted(per, key=lambda a: (a != base, a))
+    for a in arms:
+        cs = [c for reps in per[a].values() for c in reps]
+        tot = {k: sum(c[k] for c in cs) for k in keys}
+        n = tot["true"] + tot["not_real"] + tot["unclear"]
+        print(f"| {a} | {len(cs)} | " + " | ".join(f"{tot[k] / len(cs):.2f}" for k in keys) + f" | {100 * tot['true'] / n if n else 0:.0f}% |")
+    if base in per:
+        print(f"\n| Arm vs {base} | Tasks | True/run diff (95% CI) | Not real/run diff (95% CI) |\n|---|---|---|---|")
+        mean = lambda reps, k: sum(c[k] for c in reps) / len(reps)
+        for a in arms:
+            common = sorted(set(per[a]) & set(per[base]))
+            if a == base or not common:
+                continue
+            cell = []
+            for k in ("true", "not_real"):
+                d = [mean(per[a][t], k) - mean(per[base][t], k) for t in common]
+                lo, hi = boot_diff(d)
+                cell.append(f"{sum(d) / len(d):+.2f} ({lo:+.2f} to {hi:+.2f})")
+            print(f"| {a} | {len(common)} | {cell[0]} | {cell[1]} |")
+    print("\nTrue = planted or another real issue the judge confirmed in the code. Not real = the code does not have it. "
+          "Exploratory: judge checked against the code, validate a sample by hand.")
 
 
 def boot_diff(pairs, n=4000, seed=1):
@@ -338,4 +489,4 @@ assert hits({"inbox": [{"where": "report.py:9", "text": "plural wrong for 0"}], 
 
 if __name__ == "__main__":
     a = sys.argv[1:]
-    {"run": run, "score": score, "check": check, "judge": judge, "agree": agree}.get(a[0] if a else "", lambda _: print(__doc__))(a[1:])
+    {"run": run, "score": score, "check": check, "judge": judge, "agree": agree, "precision": precision, "precscore": precscore}.get(a[0] if a else "", lambda _: print(__doc__))(a[1:])
