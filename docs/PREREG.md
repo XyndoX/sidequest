@@ -125,6 +125,28 @@ evidence. Metrics per arm: true findings per run (planted + real), not-real find
 Applied to the three existing runs (Sonnet dev, Sonnet held-out, Opus). Validation before any claim: every "not real" and
 10 random "real" verdicts checked by hand against the fixture.
 
+**Q1 results (2026-12-12, exploratory; rejudge runs 48911158640 Opus, 48911167616 Sonnet dev, 48911176518 Sonnet held-out;
+judge Inkling 2 Small; 19 of 282 calls timed out and are left out).**
+
+| Run | Arm | True findings/run | of them importance 2-3 | Not real/run | True vs off (95% CI over tasks) |
+|---|---|---|---|---|---|
+| Opus | off | 1.10 | 0.87 | 0.00 | |
+| Opus | on (0.6) | 2.26 | 1.48 | 0.00 | +1.33 (+0.80 to +1.87) |
+| Opus | classic | 1.48 | 1.16 | 0.03 | +0.50 (+0.12 to +0.91) |
+| Sonnet dev | off | 0.14 | 0.09 | 0.00 | |
+| Sonnet dev | on | 0.54 | 0.21 | 0.08 | +0.40 (+0.08 to +0.73) |
+| Sonnet dev | notice | 0.74 | 0.35 | 0.00 | +0.62 (+0.27 to +1.00) |
+| Sonnet held-out | off | 0.26 | 0.26 | 0.00 | |
+| Sonnet held-out | on | 0.52 | 0.35 | 0.17 | +0.31 (-0.10 to +0.73) |
+| Sonnet held-out | notice | 0.58 | 0.54 | 0.04 | +0.38 (-0.08 to +0.83) |
+
+Hand check (all 9 "not real" + 10 random "real"): 10/10 "real" verdicts are right. Of the 9 "not real", 3 are right and 6
+are judge errors: they concern code the task itself added (max_items in t16, the REMOVED state in t13, the conflict-marker
+rule in t01), which the judge could not see because it gets the code from before the task. The prompt now tells the judge
+so. Corrected, about 3 of ~130 reported side-findings were not real. Reading: the rule adds findings that are real and mostly
+of importance 2-3; it does not add noise on these tasks. The benchmark has few distractors, so field ratings (Q2) remain the
+real quality test.
+
 **Q2. Field quality (confirmatory).**
 - Unit: a main session (>= 3 human prompts, no worker or app sessions, plugin >= 0.6.1), started on or after 2026-12-12.
   The sidequest repo itself (and abzweig, its old name) is excluded: there, side-findings are the topic.
