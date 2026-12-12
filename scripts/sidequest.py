@@ -661,23 +661,26 @@ def audit_table(key, found, surv):
     return "\n".join(lines)
 
 
-def audit_pool(batch, seed="1"):
-    """One shuffled list of every finding judge C extracted, from both arms; only pool-key.json says where each came from."""
+def audit_pool(batch, seed="1", per=4):
+    """One shuffled list of judge C's findings from both arms, at most `per` random ones per session (the table weights them
+    back up to the session's total); only pool-key.json says where each came from."""
     import random
     key, found = json.load(open(os.path.join(batch, "key.json"))), _merged(batch, "findings-C")
     if os.path.exists(os.path.join(batch, "pool.md")):
         sys.exit(f"sidequest audit: {batch}/pool.md exists (ratings would be lost); delete it to rebuild")
-    items = [(code, n, x) for code in key if code in found for n, x in enumerate(found[code], 1)]
-    random.Random(seed).shuffle(items)
+    rnd = random.Random(seed)
+    items = [(code, n, x) for code in key if code in found for n, x in rnd.sample(list(enumerate(found[code], 1)), min(per, len(found[code])))]
+    rnd.shuffle(items)
     pk, lines = {}, []
     for k, (code, n, x) in enumerate(items, 1):
         rid = f"R{k:03d}"
         pk[rid] = {"packet": code, "n": n}
         lines.append(f"{rid} [ ] {key[code]['project']} · {x.get('where') or '-'} · {x['f']}")
-    json.dump({"sessions": [c for c in key if c in found], "items": pk}, open(os.path.join(batch, "pool-key.json"), "w"), indent=1)
+    json.dump({"sessions": {c: len(found[c]) for c in key if c in found}, "per": per, "items": pk}, open(os.path.join(batch, "pool-key.json"), "w"), indent=1)
     open(os.path.join(batch, "pool.md"), "w").write(POOL_HEAD % os.path.basename(batch) + "\n".join(lines) + "\n")
     missing = [c for c in key if c not in found]
-    print(f"sidequest audit: {len(items)} findings from {len(key) - len(missing)} sessions in {batch}/pool.md; rate them there"
+    print(f"sidequest audit: {len(items)} of {sum(len(found[c]) for c in key if c in found)} findings (at most {per} per session) "
+          f"from {len(key) - len(missing)} sessions in {batch}/pool.md; rate them there"
           + (f" (no judge-C verdict yet for {', '.join(missing)})" if missing else ""))
 
 
@@ -691,23 +694,27 @@ def boot2(a, b, n=4000, seed=1):
 
 
 def quality_table(key, pk, ratings):
-    """Per arm, per session: findings that reached the person, rated worth doing (2-3), noise (0); mean rating."""
-    per = collections.defaultdict(dict)  # arm -> packet -> [ratings]
-    for code in pk["sessions"]:
-        per[key[code]["arm"]][code] = []
+    """Per arm, per session: findings that reached the person, worth doing (2-3), noise (0), mean rating. A session's rated
+    sample stands for all its findings: count = total x share in the sample (sessions with no rated item count 0)."""
+    per = collections.defaultdict(dict)  # arm -> packet -> (total findings, [ratings of its sampled items])
+    for code, total in pk["sessions"].items():
+        per[key[code]["arm"]][code] = (total, [])
     for rid, it in pk["items"].items():
         if ratings.get(rid, "?") != "?":
-            per[key[it["packet"]]["arm"]][it["packet"]].append(int(ratings[rid]))
+            per[key[it["packet"]]["arm"]][it["packet"]][1].append(int(ratings[rid]))
     unrated = sum(1 for rid in pk["items"] if ratings.get(rid, "?") == "?")
-    lines = [f"| Arm | Sessions | Reached the person/session | Worth doing (2-3) per 10 sessions | Noise (0) per 10 sessions | Mean rating |",
-             "|---|---|---|---|---|---|"]
+    est = lambda total, rs, ok: total * sum(map(ok, rs)) / len(rs) if rs else 0.0
+    lines = ["| Arm | Sessions | Reached the person/session | Rated | Worth doing (2-3) per 10 sessions | Noise (0) per 10 sessions | Mean rating |",
+             "|---|---|---|---|---|---|---|"]
     worth = {}
     for arm in sorted(per):
-        s = per[arm]
-        rs = [x for v in s.values() for x in v]
-        worth[arm] = [sum(x >= 2 for x in v) for v in s.values()]
-        lines.append(f"| {arm} | {len(s)} | {len(rs) / len(s):.2f} | {10 * sum(worth[arm]) / len(s):.1f} | "
-                     f"{10 * sum(x == 0 for x in rs) / len(s):.1f} | {sum(rs) / len(rs) if rs else 0:.2f} |")
+        s = per[arm].values()
+        worth[arm] = [est(t, rs, lambda x: x >= 2) for t, rs in s]
+        noise = sum(est(t, rs, lambda x: x == 0) for t, rs in s)
+        w = sum(t for t, rs in s if rs)  # mean rating weighted by each session's total, so long sessions are not undercounted
+        mean = sum(t * sum(rs) / len(rs) for t, rs in s if rs) / w if w else 0
+        lines.append(f"| {arm} | {len(s)} | {sum(t for t, _ in s) / len(s):.2f} | {sum(len(rs) for _, rs in s)} | "
+                     f"{10 * sum(worth[arm]) / len(s):.1f} | {10 * noise / len(s):.1f} | {mean:.2f} |")
     if worth.get("on") and worth.get("off"):
         lo, hi = boot2(worth["on"], worth["off"])
         d = sum(worth["on"]) / len(worth["on"]) - sum(worth["off"]) / len(worth["off"])
@@ -741,11 +748,11 @@ def cmd_audit(args, root):
     elif sub == "match":
         audit_match(batch)
     elif sub == "pool":
-        audit_pool(batch, opt("--seed", "1"))
+        audit_pool(batch, opt("--seed", "1"), int(opt("--per", 4)))
     elif sub == "score":
         audit_score(batch)
     else:
-        sys.exit("usage: sidequest audit sample [--n 40] [--min-prompts 3] [--since DATE] [--seed 1] [--batch NAME] | match | pool | score [--batch NAME]")
+        sys.exit("usage: sidequest audit sample [--n 40] [--min-prompts 3] [--since DATE] [--seed 1] [--batch NAME] | match | pool [--per 4] | score [--batch NAME]")
 
 
 def _version(path):
@@ -868,9 +875,9 @@ def _selftest():
     tab = audit_table(key, {"P1": [{"f": "a"}, {"f": "b"}], "P2": [{"f": "c"}]}, {"P1": {"1": "inbox", "2": "lost", "extra": 1}, "P2": {"1": "lost", "extra": 0}})
     assert "| on | 1 | 2.00 | 50% | 1 | 0 | 0 | 1.00 | 1.00 |" in tab and "| off | 1 | 1.00 | 0% |" in tab, tab
     qk = {"P1": {"arm": "on"}, "P2": {"arm": "off"}, "P3": {"arm": "off"}}
-    qt = quality_table(qk, {"sessions": ["P1", "P2", "P3"], "items": {"R001": {"packet": "P1"}, "R002": {"packet": "P1"}, "R003": {"packet": "P2"}}},
+    qt = quality_table(qk, {"sessions": {"P1": 4, "P2": 1, "P3": 0}, "items": {"R001": {"packet": "P1"}, "R002": {"packet": "P1"}, "R003": {"packet": "P2"}}},
                        {"R001": "3", "R002": "0", "R003": "2"})
-    assert "| on | 1 | 2.00 | 10.0 | 10.0 | 1.50 |" in qt and "| off | 2 | 0.50 | 5.0 | 0.0 | 2.00 |" in qt, qt
+    assert "| on | 1 | 4.00 | 2 | 20.0 | 20.0 | 1.50 |" in qt and "| off | 2 | 0.50 | 1 | 5.0 | 0.0 | 2.00 |" in qt, qt
     assert RATING.match("R012 [2] x · - · y").groups() == ("R012", "2") and not RATING.match("R012 [ ] x")
     ft = follow_through({"on": {"kept_at": {("/nonexistent/R.md", "a"): "2026-01-01", ("/nonexistent/R.md", "b"): "2026-01-20"}, "done": set()}},
                         datetime.date(2026, 1, 25))

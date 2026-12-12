@@ -133,7 +133,9 @@ Applied to the three existing runs (Sonnet dev, Sonnet held-out, Opus). Validati
 - Extraction: judge C (in-session Sonnet subagents only; transcripts never leave the machine) reads the same packet shape
   for both arms (requests, all assistant text, filed notes, sidequest words redacted) and writes every side-finding that
   reached the person as one sentence in its own words, so wording does not reveal the arm.
-- Rating: `sidequest audit pool` shuffles all findings of both arms into one list; the user rates each 0 (not real / noise),
+- Rating: `sidequest audit pool` takes at most 4 random findings per session (the pilot found ~13 per session; rating all
+  is not feasible) and shuffles them into one list for both arms; each session's rated sample stands for all its findings
+  (count = total x share in the sample; mean rating weighted by the session's total); the user rates each 0 (not real / noise),
   1 (real, not worth doing), 2 (worth doing some day), 3 (worth doing soon) or ? (cannot judge, left out), seeing the project
   but not the session or arm.
 - **H5 (primary):** worth-doing findings (rated 2-3) per 10 sessions are higher with the rule: on - off > 0, and the lower
