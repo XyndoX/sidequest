@@ -125,26 +125,31 @@ evidence. Metrics per arm: true findings per run (planted + real), not-real find
 Applied to the three existing runs (Sonnet dev, Sonnet held-out, Opus). Validation before any claim: every "not real" and
 10 random "real" verdicts checked by hand against the fixture.
 
-**Q1 results (2026-12-12, exploratory; rejudge runs 48911158640 Opus, 48911167616 Sonnet dev, 48911176518 Sonnet held-out;
-judge Inkling 2 Small; 19 of 282 calls timed out and are left out).**
+**Q1 results (2026-12-12, exploratory; judge Inkling 2 Small told that the code it sees is from before the task; rejudge runs
+48915801766 Opus, 48915810995 Sonnet dev, 48915819750 Sonnet held-out).** 28 of 282 calls failed (HTTP 500/429, dropped
+connections, no JSON) and are left out; they are not balanced by arm (held-out: 4 of 5 are off; Opus: 9 of 14 are t01-t03).
 
-| Run | Arm | True findings/run | of them importance 2-3 | Not real/run | True vs off (95% CI over tasks) |
-|---|---|---|---|---|---|
-| Opus | off | 1.10 | 0.87 | 0.00 | |
-| Opus | on (0.6) | 2.26 | 1.48 | 0.00 | +1.33 (+0.80 to +1.87) |
-| Opus | classic | 1.48 | 1.16 | 0.03 | +0.50 (+0.12 to +0.91) |
-| Sonnet dev | off | 0.14 | 0.09 | 0.00 | |
-| Sonnet dev | on | 0.54 | 0.21 | 0.08 | +0.40 (+0.08 to +0.73) |
-| Sonnet dev | notice | 0.74 | 0.35 | 0.00 | +0.62 (+0.27 to +1.00) |
-| Sonnet held-out | off | 0.26 | 0.26 | 0.00 | |
-| Sonnet held-out | on | 0.52 | 0.35 | 0.17 | +0.31 (-0.10 to +0.73) |
-| Sonnet held-out | notice | 0.58 | 0.54 | 0.04 | +0.38 (-0.08 to +0.83) |
+| Run | Arm | True findings/run | of them importance 2-3 | Not real/run | Unclear/run | True vs off (95% CI over tasks) |
+|---|---|---|---|---|---|---|
+| Opus | off | 1.04 | 0.85 | 0.00 | 0.04 | |
+| Opus | on (0.6) | 2.15 | 1.46 | 0.04 | 0.12 | +1.11 (+0.61 to +1.64) |
+| Opus | classic | 1.59 | 1.24 | 0.03 | 0.07 | +0.46 (+0.07 to +0.86) |
+| Sonnet dev | off | 0.18 | 0.09 | 0.00 | 0.05 | |
+| Sonnet dev | on | 0.61 | 0.35 | 0.00 | 0.04 | +0.40 (+0.02 to +0.75) |
+| Sonnet dev | notice | 0.71 | 0.29 | 0.00 | 0.12 | +0.50 (+0.12 to +0.88) |
+| Sonnet held-out | off | 0.26 | 0.26 | 0.00 | 0.00 | |
+| Sonnet held-out | on | 0.50 | 0.38 | 0.04 | 0.25 | +0.21 (-0.29 to +0.71) |
+| Sonnet held-out | notice | 0.62 | 0.58 | 0.04 | 0.00 | +0.33 (-0.21 to +0.83) |
 
-Hand check (all 9 "not real" + 10 random "real"): 10/10 "real" verdicts are right. Of the 9 "not real", 3 are right and 6
-are judge errors: they concern code the task itself added (max_items in t16, the REMOVED state in t13, the conflict-marker
-rule in t01), which the judge could not see because it gets the code from before the task. The prompt now tells the judge
-so. Corrected, about 3 of ~130 reported side-findings were not real. Reading: the rule adds findings that are real and mostly
-of importance 2-3; it does not add noise on these tasks. The benchmark has few distractors, so field ratings (Q2) remain the
+True = planted issues (true by construction) plus other issues the judge confirmed in the code. The precision question is
+about the 75 non-planted findings: 49 real, 5 not real, 21 unclear (unclear not checked by hand).
+Hand check, first pass (same judge without the pre-task note): the cited fixture lines of 8 of 10 random "real" verdicts
+were opened and say what the judge claims (guard.ts:62/66/92, differ.ts:61-68, milestones.ts:7, importer.ts:20,
+format.ts:131); the other 2 concern code the task added. Of that pass's 9 "not real", 6 were judge errors about task-added
+code, which led to the prompt note. In this pass, 1 of the 5 "not real" is still such an error (t13, REMOVED state); the
+other 4 are right or a judgment call (two of them a question about intended tie behaviour). So about 4 of 75 non-planted
+findings were not real. Reading: the rule adds real findings, mostly of importance 2-3, and little noise on these tasks;
+the Sonnet held-out difference is not significant. The fixtures have few distractors, so field ratings (Q2) remain the
 real quality test.
 
 **Q2. Field quality (confirmatory).**
