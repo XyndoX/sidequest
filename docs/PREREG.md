@@ -148,7 +148,9 @@ of importance 2-3; it does not add noise on these tasks. The benchmark has few d
 real quality test.
 
 **Q2. Field quality (confirmatory).**
-- Unit: a main session (>= 3 human prompts, no worker or app sessions, plugin >= 0.6.1), started on or after 2026-12-12.
+- Unit: a main coding session (>= 3 human prompts, it edited files or committed, no worker or app sessions, plugin >= 0.6.1),
+  started on or after 2026-12-12. (Added after the first pilot pass: non-coding sessions gave "side-findings" such as
+  appointment paperwork.)
   The sidequest repo itself (and abzweig, its old name) is excluded: there, side-findings are the topic.
 - Sample: `sidequest audit sample --since 2026-12-12 --n 40`, run on 2027-01-09 (or once 40 sessions per arm exist,
   whichever is later), stratified by project as before.
@@ -158,8 +160,11 @@ real quality test.
 - Rating: `sidequest audit pool` takes at most 4 random findings per session (the pilot found ~13 per session; rating all
   is not feasible) and shuffles them into one list for both arms; each session's rated sample stands for all its findings
   (count = total x share in the sample; mean rating weighted by the session's total); the user rates each 0 (not real / noise),
-  1 (real, not worth doing), 2 (worth doing some day), 3 (worth doing soon) or ? (cannot judge, left out), seeing the project
-  but not the session or arm.
+  1 (real, not worth doing), 2 (worth doing some day), 3 (worth doing soon), t (this was the task itself; stays in the sample
+  as neither worth nor noise) or ? (cannot judge, left out), seeing the project but not the session or arm.
+- Frozen after the pilot: the JUDGE_C wording, the unit, the cap of 4 and the rating scale. Any change after the pilot
+  ratings is listed here with its date. If the pilot shows a 1-to-50 spread of findings per session that dominates the
+  bootstrap, the per-session count is capped before the confirmatory run, and that is recorded here first.
 - **H5 (primary):** worth-doing findings (rated 2-3) per 10 sessions are higher with the rule: on - off > 0, and the lower
   bound of the 95% bootstrap CI (sessions resampled within arm) is above 0.
 - **H6 (secondary, non-inferiority):** the mean rating of on-arm findings is no more than 0.5 below the off arm's.
@@ -168,7 +173,9 @@ real quality test.
 **Q3. Follow-through (descriptive).** `sidequest stats` now reports, per arm, the kept roadmap lines that are at least
 14 days old: done within 14 days, done later, done with unknown date, open. Lines kept less than 14 days ago are left out
 (censored). The tick date is the first commit that added `[x] <line>` (`git log -S`); uncommitted ticks count as
-"date unknown". This is not an arm comparison: off-arm findings do not reach a roadmap by design; that difference is capture.
+"date unknown". (First version used `git log -S` and lost wrapped lines: 7 of 8 done lines showed "date unknown". Now it walks
+the file's commits from the keep day and matches the flattened text: 8 of 27 on-arm lines (30%) done within 14 days, 19 open;
+harvested worker-report lines: 0 of 20.) This is not an arm comparison: off-arm findings do not reach a roadmap by design; that difference is capture.
 
 **Pilot (not evidence).** Batch `pilot-quality-2026-12-12`: 12 + 12 retrospective sessions, mostly under the pre-0.6 rule,
 and many on-arm items were already triaged unblinded. It only tests the pipeline and how long rating takes.

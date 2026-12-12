@@ -279,11 +279,22 @@ def cmd_triage(args, root):
     print(msg + ". Now put it on the todo board (mcp__agent-todos__human_todo, title 'Side quest: ...', priority 3).")
 
 
-def tick_date(path, line):
-    """The day the roadmap line was ticked: the first commit that added '[x] <line>' ('' when not committed or not a git repo)."""
-    r = subprocess.run(["git", "-C", os.path.dirname(path), "log", "--reverse", "--format=%as", "-S", "[x] " + line, "--",
-                        os.path.basename(path)], capture_output=True, text=True)
-    return r.stdout.split()[0] if r.returncode == 0 and r.stdout.split() else ""
+def flat(t):
+    return " ".join(t.split())  # prettier may wrap the roadmap line
+
+
+def tick_date(path, line, since=""):
+    """The day the roadmap line was ticked: the first commit (from the keep day on) whose file has '- [x] <line> (Side quest',
+    wrapped lines included ('' when never committed ticked or not a git repo)."""
+    d, f = os.path.dirname(path), os.path.basename(path)
+    r = subprocess.run(["git", "-C", d, "log", "--reverse", "--format=%H %as", "--since", since or "1970-01-01", "--", f],
+                       capture_output=True, text=True)
+    want = flat("- [x] " + line + " (Side quest")
+    for row in r.stdout.splitlines() if r.returncode == 0 else []:
+        h, day = row.split()
+        if want in flat(subprocess.run(["git", "-C", d, "show", f"{h}:./{f}"], capture_output=True, text=True).stdout):
+            return day
+    return ""
 
 
 def follow_through(c, today=None, days=14):
@@ -298,7 +309,7 @@ def follow_through(c, today=None, days=14):
                 n["recent"] += 1
             elif key not in s["done"]:
                 n["open"] += 1
-            elif not (t := tick_date(*key)):
+            elif not (t := tick_date(*key, since=kept)):
                 n["unknown"] += 1
             else:
                 n["in" if (datetime.date.fromisoformat(t) - k).days <= days else "later"] += 1
@@ -408,7 +419,6 @@ def cmd_stats(args, root):
         return
     zero = lambda: {"add": 0, "plan": 0, "explore": 0, "keep": 0, "drop": 0, "lines": set(), "done": set(), "kept_at": {}}
     c, origin = {}, {}  # origin: (repo, id) -> arm of the session that parked it (or "harvest")
-    flat = lambda t: " ".join(t.split())  # prettier may wrap the roadmap line
     for f in rows:
         if len(f) < 6:
             continue
@@ -537,7 +547,8 @@ Each file in reported/ holds one coding session: the person's requests ("## Requ
 ("## Assistant", tool calls left out) and short notes it filed ("## Notes filed"; often none).
 List every SIDE-FINDING that reached the person, in the messages or in the notes: something worth doing that was NOT part of
 the task, such as a bug, odd or stale code, a wrong assumption, an open question, a risk, cleanup. Not side-findings: the task
-itself, steps of it, things fixed as part of the task, generic advice. The same finding in a message and a note counts once.
+itself, steps of it, things fixed as part of the task, progress or status reports on the task (CI results, what was done,
+what is left of the task), answers to what the person asked, generic advice. The same finding in a message and a note counts once.
 Write each as ONE plain sentence in your own words (what is wrong and why it matters, no "the assistant noted", no ids),
 so that nobody can tell where it came from. Keep file:line if one was given.
 Write findings-C.json (or findings-C.<part>.json): {"P001": [{"f": "one sentence", "where": "file:line or empty"}], "P002": []}
@@ -546,11 +557,12 @@ Judge only what is in the packet. Do not guess the condition the session ran und
 
 POOL_HEAD = """# Side-finding pool: rate each one (blind)
 Replace [ ] with your rating. You do not see which session or setup produced an item; the project is shown so you can judge it.
-  0 = not real or noise   1 = real, not worth doing   2 = worth doing some day   3 = worth doing soon   ? = cannot judge
-Then: sidequest audit score --batch %s
+  0 = not real or noise   1 = real, not worth doing   2 = worth doing some day   3 = worth doing soon
+  t = this was the task itself, not a side-finding (left out)   ? = cannot judge (left out)
+Then: python3 "%s" audit score --batch %s
 
 """
-RATING = re.compile(r"^(R\d{3,}) \[([0-3?])\]")
+RATING = re.compile(r"^(R\d{3,}) \[([0-3?t])\]")
 
 
 def parked_by_session():
@@ -583,7 +595,7 @@ def audit_sample(batch, n, min_prompts, since, seed):
                     continue
                 sid, cwd, path = projects[proj].pop()
                 r = read_session(path)
-                if r["prompts"] >= min_prompts and r["pre"]:
+                if r["prompts"] >= min_prompts and r["pre"] and session_edited(path):  # coding sessions only
                     picked.append((arm, proj, sid, cwd, path, r))
                     got += 1
     rnd.shuffle(picked)
@@ -677,7 +689,7 @@ def audit_pool(batch, seed="1", per=4):
         pk[rid] = {"packet": code, "n": n}
         lines.append(f"{rid} [ ] {key[code]['project']} · {x.get('where') or '-'} · {x['f']}")
     json.dump({"sessions": {c: len(found[c]) for c in key if c in found}, "per": per, "items": pk}, open(os.path.join(batch, "pool-key.json"), "w"), indent=1)
-    open(os.path.join(batch, "pool.md"), "w").write(POOL_HEAD % os.path.basename(batch) + "\n".join(lines) + "\n")
+    open(os.path.join(batch, "pool.md"), "w").write(POOL_HEAD % (PLUGIN_SCRIPT, os.path.basename(batch)) + "\n".join(lines) + "\n")
     missing = [c for c in key if c not in found]
     print(f"sidequest audit: {len(items)} of {sum(len(found[c]) for c in key if c in found)} findings (at most {per} per session) "
           f"from {len(key) - len(missing)} sessions in {batch}/pool.md; rate them there"
@@ -700,20 +712,22 @@ def quality_table(key, pk, ratings):
     for code, total in pk["sessions"].items():
         per[key[code]["arm"]][code] = (total, [])
     for rid, it in pk["items"].items():
-        if ratings.get(rid, "?") != "?":
-            per[key[it["packet"]]["arm"]][it["packet"]][1].append(int(ratings[rid]))
+        if ratings.get(rid, "?") in "0123t":  # t (the task itself) stays in the sample as -1: neither worth nor noise
+            per[key[it["packet"]]["arm"]][it["packet"]][1].append(-1 if ratings[rid] == "t" else int(ratings[rid]))
     unrated = sum(1 for rid in pk["items"] if ratings.get(rid, "?") == "?")
+    task = collections.Counter(key[it["packet"]]["arm"] for rid, it in pk["items"].items() if ratings.get(rid) == "t")
     est = lambda total, rs, ok: total * sum(map(ok, rs)) / len(rs) if rs else 0.0
-    lines = ["| Arm | Sessions | Reached the person/session | Rated | Worth doing (2-3) per 10 sessions | Noise (0) per 10 sessions | Mean rating |",
+    lines = ["| Arm | Sessions | Side-findings/session | Rated | Worth doing (2-3) per 10 sessions | Noise (0) per 10 sessions | Mean rating |",
              "|---|---|---|---|---|---|---|"]
     worth = {}
     for arm in sorted(per):
         s = per[arm].values()
         worth[arm] = [est(t, rs, lambda x: x >= 2) for t, rs in s]
         noise = sum(est(t, rs, lambda x: x == 0) for t, rs in s)
-        w = sum(t for t, rs in s if rs)  # mean rating weighted by each session's total, so long sessions are not undercounted
-        mean = sum(t * sum(rs) / len(rs) for t, rs in s if rs) / w if w else 0
-        lines.append(f"| {arm} | {len(s)} | {sum(t for t, _ in s) / len(s):.2f} | {sum(len(rs) for _, rs in s)} | "
+        side = [(est(t, rs, lambda x: x >= 0), [x for x in rs if x >= 0]) for t, rs in s]  # findings that were not the task
+        w = sum(n for n, rs in side if rs)  # mean rating weighted by each session's side-findings, so long sessions are not undercounted
+        mean = sum(n * sum(rs) / len(rs) for n, rs in side if rs) / w if w else 0
+        lines.append(f"| {arm} | {len(s)} | {sum(n for n, _ in side) / len(s):.2f} | {sum(len(rs) for _, rs in s)} | "
                      f"{10 * sum(worth[arm]) / len(s):.1f} | {10 * noise / len(s):.1f} | {mean:.2f} |")
     if worth.get("on") and worth.get("off"):
         lo, hi = boot2(worth["on"], worth["off"])
@@ -721,6 +735,8 @@ def quality_table(key, pk, ratings):
         lines.append(f"\nWorth doing per 10 sessions, on - off: {10 * d:+.1f} (95% CI {10 * lo:+.1f} to {10 * hi:+.1f}, bootstrap over sessions)")
     if unrated:
         lines.append(f"Not rated yet or '?': {unrated} item(s), left out.")
+    if task:  # the session's total still counts them; a high share means judge C mistook task content for side-findings
+        lines.append("Rated 't' (the task itself, left out of the sample): " + ", ".join(f"{a} {n}" for a, n in sorted(task.items())))
     return "\n".join(lines)
 
 
@@ -875,9 +891,10 @@ def _selftest():
     tab = audit_table(key, {"P1": [{"f": "a"}, {"f": "b"}], "P2": [{"f": "c"}]}, {"P1": {"1": "inbox", "2": "lost", "extra": 1}, "P2": {"1": "lost", "extra": 0}})
     assert "| on | 1 | 2.00 | 50% | 1 | 0 | 0 | 1.00 | 1.00 |" in tab and "| off | 1 | 1.00 | 0% |" in tab, tab
     qk = {"P1": {"arm": "on"}, "P2": {"arm": "off"}, "P3": {"arm": "off"}}
-    qt = quality_table(qk, {"sessions": {"P1": 4, "P2": 1, "P3": 0}, "items": {"R001": {"packet": "P1"}, "R002": {"packet": "P1"}, "R003": {"packet": "P2"}}},
-                       {"R001": "3", "R002": "0", "R003": "2"})
-    assert "| on | 1 | 4.00 | 2 | 20.0 | 20.0 | 1.50 |" in qt and "| off | 2 | 0.50 | 1 | 5.0 | 0.0 | 2.00 |" in qt, qt
+    qt = quality_table(qk, {"sessions": {"P1": 4, "P2": 1, "P3": 0}, "items": {"R001": {"packet": "P1"}, "R002": {"packet": "P1"}, "R003": {"packet": "P2"},
+                                                                         "R004": {"packet": "P1"}, "R005": {"packet": "P1"}}},
+                       {"R001": "3", "R002": "0", "R003": "2", "R004": "t", "R005": "t"})
+    assert "| on | 1 | 2.00 | 4 | 10.0 | 10.0 | 1.50 |" in qt and "| off | 2 | 0.50 | 1 | 5.0 | 0.0 | 2.00 |" in qt and "on 2" in qt, qt
     assert RATING.match("R012 [2] x · - · y").groups() == ("R012", "2") and not RATING.match("R012 [ ] x")
     ft = follow_through({"on": {"kept_at": {("/nonexistent/R.md", "a"): "2026-01-01", ("/nonexistent/R.md", "b"): "2026-01-20"}, "done": set()}},
                         datetime.date(2026, 1, 25))
