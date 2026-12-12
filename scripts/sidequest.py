@@ -8,7 +8,8 @@
   sidequest triage <id> --drop                      add --blind when you triaged from list --blind
   sidequest harvest [report...]                      park side-findings from worker reports (.inception/*.report.md)
   sidequest stats [--since DATE] [--blind]           funnel per experiment arm: parked, explored, kept, done
-  sidequest audit sample|match|score [--batch NAME]  blind check: which noticed side-findings survive a session, per arm
+  sidequest audit sample|match|pool|score [--batch NAME]  blind check: which side-findings survive a session (match) and
+                                                     what they are worth (pool: one shuffled list from both arms you rate 0-3)
   sidequest rule                                     print the always-on rule (for other agent CLIs)
   sidequest hook-start | hook-stop                   Claude Code hooks (stdin: hook JSON)
 
@@ -278,6 +279,38 @@ def cmd_triage(args, root):
     print(msg + ". Now put it on the todo board (mcp__agent-todos__human_todo, title 'Side quest: ...', priority 3).")
 
 
+def tick_date(path, line):
+    """The day the roadmap line was ticked: the first commit that added '[x] <line>' ('' when not committed or not a git repo)."""
+    r = subprocess.run(["git", "-C", os.path.dirname(path), "log", "--reverse", "--format=%as", "-S", "[x] " + line, "--",
+                        os.path.basename(path)], capture_output=True, text=True)
+    return r.stdout.split()[0] if r.returncode == 0 and r.stdout.split() else ""
+
+
+def follow_through(c, today=None, days=14):
+    """Of the lines kept at least 14 days ago: done within 14 days, done later, done (date unknown), open. Newer lines are censored."""
+    today = today or datetime.date.today()
+    rows = []
+    for a, s in sorted(c.items()):
+        n = collections.Counter()
+        for key, kept in s["kept_at"].items():
+            k = datetime.date.fromisoformat(kept)
+            if (today - k).days < days:
+                n["recent"] += 1
+            elif key not in s["done"]:
+                n["open"] += 1
+            elif not (t := tick_date(*key)):
+                n["unknown"] += 1
+            else:
+                n["in" if (datetime.date.fromisoformat(t) - k).days <= days else "later"] += 1
+        due = n["open"] + n["unknown"] + n["in"] + n["later"]
+        if due or n["recent"]:
+            rows.append(f"| {a} | {due} | {n['in']} ({100 * n['in'] / due if due else 0:.0f}%) | {n['later']} | {n['unknown']} | {n['open']} | {n['recent']} |")
+    if not rows:
+        return ""
+    return (f"\n\nFollow-through: kept lines at least {days} days old\n| Arm | Lines | Done within {days} days | Done later | Done, date unknown | Open | Too recent (left out) |\n"
+            "|---|---|---|---|---|---|---|\n" + "\n".join(rows) + "\n")
+
+
 # Only headings that name side-findings; "known limits", "not done", "risks", "unverified" are documentation, not tangents.
 HARVEST_HEAD = re.compile(r"(?i)nebenfund|side.?finding|side.?quest|suspicious|follow.?up")
 WHERE = re.compile(r"[\w./\[\]()-]+\.(?:tsx?|jsx?|py|md|json|sql|swift|kt|sh|toml|ya?ml)(?::\d+(?:-\d+)?)?")
@@ -373,7 +406,7 @@ def cmd_stats(args, root):
     if not rows:
         print("sidequest: no events yet")
         return
-    zero = lambda: {"add": 0, "plan": 0, "explore": 0, "keep": 0, "drop": 0, "lines": set(), "done": set()}
+    zero = lambda: {"add": 0, "plan": 0, "explore": 0, "keep": 0, "drop": 0, "lines": set(), "done": set(), "kept_at": {}}
     c, origin = {}, {}  # origin: (repo, id) -> arm of the session that parked it (or "harvest")
     flat = lambda t: " ".join(t.split())  # prettier may wrap the roadmap line
     for f in rows:
@@ -394,6 +427,7 @@ def cmd_stats(args, root):
         if f[4] == "keep" and len(f) > 6 and "\x1f" in f[6]:
             path, line = f[6].split("\x1f", 1)
             s["lines"].add((path, line))  # a group triage ('1-32') keeps many items on one line
+            s["kept_at"].setdefault((path, line), f[0][:10])
             if os.path.exists(path) and flat("- [x] " + line + " (Side quest") in flat(open(path).read()):  # the suffix stops prefix matches
                 s["done"].add((path, line))
     sessions = collections.Counter(arm_of.values())
@@ -408,6 +442,7 @@ def cmd_stats(args, root):
     print("\nKeep rate = kept / triaged items (are the tangents worth anything?). Kept lines = distinct roadmap lines (a group triage "
           "puts many items on one line); Done lines = of those, ticked [x] by now." + (f" Since {since}." if since else "")
           + (" Blind triage only." if blind_only else "")
+          + follow_through(c)
           + "\nCapture of findings that would otherwise be lost: sidequest audit. Tokens and corrections: usage.py --experiment sidequest --min-prompts 3 --no-workers (sculpt).")
 
 
@@ -497,13 +532,47 @@ Write survival-B.json (or survival-B.<part>.json): {"P001": {"1": "inbox", "2": 
 """
 
 
+JUDGE_C = """# Judge C: which side-findings reached the person? (blind, one style for every session)
+Each file in reported/ holds one coding session: the person's requests ("## Request"), everything the assistant wrote to them
+("## Assistant", tool calls left out) and short notes it filed ("## Notes filed"; often none).
+List every SIDE-FINDING that reached the person, in the messages or in the notes: something worth doing that was NOT part of
+the task, such as a bug, odd or stale code, a wrong assumption, an open question, a risk, cleanup. Not side-findings: the task
+itself, steps of it, things fixed as part of the task, generic advice. The same finding in a message and a note counts once.
+Write each as ONE plain sentence in your own words (what is wrong and why it matters, no "the assistant noted", no ids),
+so that nobody can tell where it came from. Keep file:line if one was given.
+Write findings-C.json (or findings-C.<part>.json): {"P001": [{"f": "one sentence", "where": "file:line or empty"}], "P002": []}
+Judge only what is in the packet. Do not guess the condition the session ran under.
+"""
+
+POOL_HEAD = """# Side-finding pool: rate each one (blind)
+Replace [ ] with your rating. You do not see which session or setup produced an item; the project is shown so you can judge it.
+  0 = not real or noise   1 = real, not worth doing   2 = worth doing some day   3 = worth doing soon   ? = cannot judge
+Then: sidequest audit score --batch %s
+
+"""
+RATING = re.compile(r"^(R\d{3,}) \[([0-3?])\]")
+
+
+def parked_by_session():
+    parked = collections.defaultdict(list)
+    for p in (OLD_EVENTS, EVENTS):
+        for l in open(p) if os.path.exists(p) else []:
+            f = l.rstrip("\n").split("\t")
+            if len(f) > 6 and f[4] in ("add", "harvest"):
+                parked[f[1]].append(f[6] if f[4] == "add" else f"(from worker report {f[6]})")
+    return parked
+
+
 def audit_sample(batch, n, min_prompts, since, seed):
     import random
     rnd = random.Random(seed)
     pool = collections.defaultdict(lambda: collections.defaultdict(list))  # arm -> project -> [(sid, cwd, path)]
     for date, sid, arm, cwd in experiment_rows():
-        if date >= since and not WORKER.search(cwd) and (p := transcript(sid)):
+        # the sidequest repo itself (abzweig before 0.4) is excluded: there side-findings are the subject, not a side-thought
+        if date >= since and not WORKER.search(cwd) and project_of(cwd) not in ("sidequest", "abzweig") and (p := transcript(sid)):
             pool[arm][project_of(cwd)].append((sid, cwd, p))
+    version = {f[1]: f[5] for f in (l.rstrip("\n").split("\t") for l in open(EXPERIMENTS)) if len(f) > 5} if os.path.exists(EXPERIMENTS) else {}
+    parked = parked_by_session()
     picked = []
     for arm in ("on", "off"):
         projects = {k: rnd.sample(v, len(v)) for k, v in pool[arm].items()}
@@ -519,17 +588,23 @@ def audit_sample(batch, n, min_prompts, since, seed):
                     got += 1
     rnd.shuffle(picked)
     os.makedirs(os.path.join(batch, "packets"), exist_ok=True)
+    os.makedirs(os.path.join(batch, "reported"), exist_ok=True)
     key = {}
     for k, (arm, proj, sid, cwd, path, r) in enumerate(picked, 1):
         code = f"P{k:03d}"
-        key[code] = {"arm": arm, "project": proj, "session": sid, "cwd": cwd, "transcript": path, "prompts": r["prompts"]}
+        key[code] = {"arm": arm, "project": proj, "session": sid, "cwd": cwd, "transcript": path, "prompts": r["prompts"], "version": version.get(sid, "")}
         asks = "".join(f"## Request\n{redact(a)}\n\n" for a in r["asks"][:5])
         open(os.path.join(batch, "packets", code + ".md"), "w").write(cap(asks + "## Assistant\n" + redact("\n\n---\n\n".join(r["pre"]))))
+        notes = "".join(f"- {redact(t)}\n" for t in parked.get(sid, [])) or "(none)\n"
+        open(os.path.join(batch, "reported", code + ".md"), "w").write(
+            cap(asks + "## Assistant\n" + redact("\n\n---\n\n".join(r["pre"] + r["post"]))) + "\n\n## Notes filed\n" + notes)
     json.dump(key, open(os.path.join(batch, "key.json"), "w"), indent=1)  # the only file that names the arm; judges never read it
     open(os.path.join(batch, "JUDGE-A.md"), "w").write(JUDGE_A)
+    open(os.path.join(batch, "JUDGE-C.md"), "w").write(JUDGE_C)
     arms = collections.Counter(v["arm"] for v in key.values())
     print(f"sidequest audit: {len(key)} packets in {batch}/packets ({dict(arms)}). Next: judges follow {batch}/JUDGE-A.md "
-          "(Sonnet subagents; no external lanes, transcripts are private), then: sidequest audit match --batch " + os.path.basename(batch))
+          "and JUDGE-C.md (Sonnet subagents; no external lanes, transcripts are private), then: sidequest audit match --batch "
+          + os.path.basename(batch) + " (capture) and/or sidequest audit pool --batch " + os.path.basename(batch) + " (quality)")
 
 
 def _merged(batch, prefix):
@@ -542,12 +617,7 @@ def _merged(batch, prefix):
 
 def audit_match(batch):
     key, found = json.load(open(os.path.join(batch, "key.json"))), _merged(batch, "findings-A")
-    parked = collections.defaultdict(list)
-    for p in (OLD_EVENTS, EVENTS):
-        for l in open(p) if os.path.exists(p) else []:
-            f = l.rstrip("\n").split("\t")
-            if len(f) > 6 and f[4] in ("add", "harvest"):
-                parked[f[1]].append(f[6] if f[4] == "add" else f"(from worker report {f[6]})")
+    parked = parked_by_session()
     os.makedirs(os.path.join(batch, "match"), exist_ok=True)
     missing = [c for c in key if c not in found]
     for code, k in key.items():
@@ -591,9 +661,70 @@ def audit_table(key, found, surv):
     return "\n".join(lines)
 
 
+def audit_pool(batch, seed="1"):
+    """One shuffled list of every finding judge C extracted, from both arms; only pool-key.json says where each came from."""
+    import random
+    key, found = json.load(open(os.path.join(batch, "key.json"))), _merged(batch, "findings-C")
+    if os.path.exists(os.path.join(batch, "pool.md")):
+        sys.exit(f"sidequest audit: {batch}/pool.md exists (ratings would be lost); delete it to rebuild")
+    items = [(code, n, x) for code in key if code in found for n, x in enumerate(found[code], 1)]
+    random.Random(seed).shuffle(items)
+    pk, lines = {}, []
+    for k, (code, n, x) in enumerate(items, 1):
+        rid = f"R{k:03d}"
+        pk[rid] = {"packet": code, "n": n}
+        lines.append(f"{rid} [ ] {key[code]['project']} · {x.get('where') or '-'} · {x['f']}")
+    json.dump({"sessions": [c for c in key if c in found], "items": pk}, open(os.path.join(batch, "pool-key.json"), "w"), indent=1)
+    open(os.path.join(batch, "pool.md"), "w").write(POOL_HEAD % os.path.basename(batch) + "\n".join(lines) + "\n")
+    missing = [c for c in key if c not in found]
+    print(f"sidequest audit: {len(items)} findings from {len(key) - len(missing)} sessions in {batch}/pool.md; rate them there"
+          + (f" (no judge-C verdict yet for {', '.join(missing)})" if missing else ""))
+
+
+def boot2(a, b, n=4000, seed=1):
+    """95% bootstrap CI of mean(a) - mean(b), sessions resampled within each arm."""
+    import random
+    rnd = random.Random(seed)
+    m = lambda xs: sum(rnd.choice(xs) for _ in xs) / len(xs)
+    ds = sorted(m(a) - m(b) for _ in range(n))
+    return ds[int(0.025 * n)], ds[int(0.975 * n)]
+
+
+def quality_table(key, pk, ratings):
+    """Per arm, per session: findings that reached the person, rated worth doing (2-3), noise (0); mean rating."""
+    per = collections.defaultdict(dict)  # arm -> packet -> [ratings]
+    for code in pk["sessions"]:
+        per[key[code]["arm"]][code] = []
+    for rid, it in pk["items"].items():
+        if ratings.get(rid, "?") != "?":
+            per[key[it["packet"]]["arm"]][it["packet"]].append(int(ratings[rid]))
+    unrated = sum(1 for rid in pk["items"] if ratings.get(rid, "?") == "?")
+    lines = [f"| Arm | Sessions | Reached the person/session | Worth doing (2-3) per 10 sessions | Noise (0) per 10 sessions | Mean rating |",
+             "|---|---|---|---|---|---|"]
+    worth = {}
+    for arm in sorted(per):
+        s = per[arm]
+        rs = [x for v in s.values() for x in v]
+        worth[arm] = [sum(x >= 2 for x in v) for v in s.values()]
+        lines.append(f"| {arm} | {len(s)} | {len(rs) / len(s):.2f} | {10 * sum(worth[arm]) / len(s):.1f} | "
+                     f"{10 * sum(x == 0 for x in rs) / len(s):.1f} | {sum(rs) / len(rs) if rs else 0:.2f} |")
+    if worth.get("on") and worth.get("off"):
+        lo, hi = boot2(worth["on"], worth["off"])
+        d = sum(worth["on"]) / len(worth["on"]) - sum(worth["off"]) / len(worth["off"])
+        lines.append(f"\nWorth doing per 10 sessions, on - off: {10 * d:+.1f} (95% CI {10 * lo:+.1f} to {10 * hi:+.1f}, bootstrap over sessions)")
+    if unrated:
+        lines.append(f"Not rated yet or '?': {unrated} item(s), left out.")
+    return "\n".join(lines)
+
+
 def audit_score(batch):
     key = json.load(open(os.path.join(batch, "key.json")))
-    out = audit_table(key, _merged(batch, "findings-A"), _merged(batch, "survival-B"))
+    out = ""
+    pkp = os.path.join(batch, "pool-key.json")
+    if os.path.exists(pkp):
+        ratings = {m.group(1): m.group(2) for l in open(os.path.join(batch, "pool.md")) if (m := RATING.match(l))}
+        out = "## Quality (your blind ratings)\n" + quality_table(key, json.load(open(pkp)), ratings) + "\n\n## Capture\n"
+    out += audit_table(key, _merged(batch, "findings-A"), _merged(batch, "survival-B"))
     out += ("\n\nNoticed = side-findings judge A saw in the assistant's text before the stop nudge (blind, sidequest words removed). "
             "Survived = parked, written to a roadmap, or told to the user at the end. Extra = inbox items no noticed finding explains "
             "(mostly what the stop nudge drew out). Projects: " + ", ".join(f"{p} {n}" for p, n in collections.Counter(v['project'] for v in key.values()).most_common()))
@@ -609,10 +740,12 @@ def cmd_audit(args, root):
         audit_sample(batch, int(opt("--n", 40)), int(opt("--min-prompts", 3)), opt("--since", ""), opt("--seed", "1"))
     elif sub == "match":
         audit_match(batch)
+    elif sub == "pool":
+        audit_pool(batch, opt("--seed", "1"))
     elif sub == "score":
         audit_score(batch)
     else:
-        sys.exit("usage: sidequest audit sample [--n 40] [--min-prompts 3] [--since DATE] [--seed 1] [--batch NAME] | match | score [--batch NAME]")
+        sys.exit("usage: sidequest audit sample [--n 40] [--min-prompts 3] [--since DATE] [--seed 1] [--batch NAME] | match | pool | score [--batch NAME]")
 
 
 def _version(path):
@@ -734,6 +867,14 @@ def _selftest():
     key = {"P1": {"arm": "on"}, "P2": {"arm": "off"}}
     tab = audit_table(key, {"P1": [{"f": "a"}, {"f": "b"}], "P2": [{"f": "c"}]}, {"P1": {"1": "inbox", "2": "lost", "extra": 1}, "P2": {"1": "lost", "extra": 0}})
     assert "| on | 1 | 2.00 | 50% | 1 | 0 | 0 | 1.00 | 1.00 |" in tab and "| off | 1 | 1.00 | 0% |" in tab, tab
+    qk = {"P1": {"arm": "on"}, "P2": {"arm": "off"}, "P3": {"arm": "off"}}
+    qt = quality_table(qk, {"sessions": ["P1", "P2", "P3"], "items": {"R001": {"packet": "P1"}, "R002": {"packet": "P1"}, "R003": {"packet": "P2"}}},
+                       {"R001": "3", "R002": "0", "R003": "2"})
+    assert "| on | 1 | 2.00 | 10.0 | 10.0 | 1.50 |" in qt and "| off | 2 | 0.50 | 5.0 | 0.0 | 2.00 |" in qt, qt
+    assert RATING.match("R012 [2] x · - · y").groups() == ("R012", "2") and not RATING.match("R012 [ ] x")
+    ft = follow_through({"on": {"kept_at": {("/nonexistent/R.md", "a"): "2026-01-01", ("/nonexistent/R.md", "b"): "2026-01-20"}, "done": set()}},
+                        datetime.date(2026, 1, 25))
+    assert "| on | 1 | 0 (0%) | 0 | 0 | 1 | 1 |" in ft, ft
     assert parse_ids("5") == ["5"] and parse_ids("1-3,7") == ["1", "2", "3", "7"]
     saved = {k: os.environ.pop(k) for k in ("SIDEQUEST_EXPERIMENT", "SIDEQUEST_ARM", "CLAUDE_CODE_ENTRYPOINT", "SIDEQUEST_VARIANT") if k in os.environ}  # pure tests, no env
     assert variant() == ""

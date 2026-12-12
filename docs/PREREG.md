@@ -114,6 +114,44 @@ gave: **agreement 100 %, Cohen's kappa 1.00** (99 found by each). Scores with In
 classic 38 % (+16, CI +5 to +27), the same as with Sonnet. Judging is robust to the judge model; future runs use the free judge
 (`bench.yml` default `judge_api=nvidia`, 12 calls in flight, within the 40 requests/min limit).
 
+## Quality addendum (written 2026-12-12, before any rating or precision verdict was seen)
+
+Recall shows the agent *notices* more. These three measures ask whether what it reports is worth anything.
+
+**Q1. Benchmark precision (exploratory, free).** `bench/run.py precision`: a judge (Inkling 2 Small on NVIDIA Build; the
+fixtures are anonymized) gets the task, the planted issues, the fixture code with line numbers and the redacted report, and
+labels every distinct reported side-finding as planted / real / not real / unclear, with importance 1-3 and a code line as
+evidence. Metrics per arm: true findings per run (planted + real), not-real findings per run, bootstrap CI over tasks.
+Applied to the three existing runs (Sonnet dev, Sonnet held-out, Opus). Validation before any claim: every "not real" and
+10 random "real" verdicts checked by hand against the fixture.
+
+**Q2. Field quality (confirmatory).**
+- Unit: a main session (>= 3 human prompts, no worker or app sessions, plugin >= 0.6.1), started on or after 2026-12-12.
+  The sidequest repo itself (and abzweig, its old name) is excluded: there, side-findings are the topic.
+- Sample: `sidequest audit sample --since 2026-12-12 --n 40`, run on 2027-01-09 (or once 40 sessions per arm exist,
+  whichever is later), stratified by project as before.
+- Extraction: judge C (in-session Sonnet subagents only; transcripts never leave the machine) reads the same packet shape
+  for both arms (requests, all assistant text, filed notes, sidequest words redacted) and writes every side-finding that
+  reached the person as one sentence in its own words, so wording does not reveal the arm.
+- Rating: `sidequest audit pool` shuffles all findings of both arms into one list; the user rates each 0 (not real / noise),
+  1 (real, not worth doing), 2 (worth doing some day), 3 (worth doing soon) or ? (cannot judge, left out), seeing the project
+  but not the session or arm.
+- **H5 (primary):** worth-doing findings (rated 2-3) per 10 sessions are higher with the rule: on - off > 0, and the lower
+  bound of the 95% bootstrap CI (sessions resampled within arm) is above 0.
+- **H6 (secondary, non-inferiority):** the mean rating of on-arm findings is no more than 0.5 below the off arm's.
+- Reported but not tested: noise (rated 0) per 10 sessions, findings per session, capture (`audit match`/`score`).
+
+**Q3. Follow-through (descriptive).** `sidequest stats` now reports, per arm, the kept roadmap lines that are at least
+14 days old: done within 14 days, done later, done with unknown date, open. Lines kept less than 14 days ago are left out
+(censored). The tick date is the first commit that added `[x] <line>` (`git log -S`); uncommitted ticks count as
+"date unknown". This is not an arm comparison: off-arm findings do not reach a roadmap by design; that difference is capture.
+
+**Pilot (not evidence).** Batch `pilot-quality-2026-12-12`: 12 + 12 retrospective sessions, mostly under the pre-0.6 rule,
+and many on-arm items were already triaged unblinded. It only tests the pipeline and how long rating takes.
+
+Added limits: the rater is the person who benefits; the project name is visible; the number of findings per session can
+still hint at the arm; judge C's recall is not validated beyond spot checks.
+
 ## Codex review (2026-12-10) and fixes in 0.6.1
 
 An independent GPT-5.5 review found, among others: workflow inputs spliced into shell; no check that the treatment was
