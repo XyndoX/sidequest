@@ -1,6 +1,6 @@
 {
   "name": "sidequest",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Park your coding agent's side findings instead of chasing or forgetting them: a one-line inbox, a stated plan change when a finding contradicts the plan, triage into ROADMAP.md and Obsidian, and a built-in A/B test that shows whether it helps.",
   "author": {
     "name": "XyndoX"
